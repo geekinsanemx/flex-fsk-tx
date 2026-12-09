@@ -4,6 +4,10 @@ All notable changes to this firmware are recorded here. This file mirrors the
 changelog embedded in [`version.h`](version.h), which remains the single
 source of truth for `FIRMWARE_VERSION`.
 
+## v3.8.87
+IMAP reboot loop:
+- **Out of memory during the unread search**: the scheduled IMAP check and the IMAP Test passed a data callback to ReadyMail's `search()`. In ReadyMail 0.4.2 that makes the library send `FETCH FULL` for every result and keep each message's headers and parts in memory. With several unread messages the allocation failed (`std::bad_alloc`, `abort()`) while the IMAP and MQTT TLS sessions were open, and because the messages stayed unread the device rebooted on every check. Both now search without a callback and take the message numbers from `searchResult()`; envelopes are still fetched one message at a time while processing.
+
 ## v3.8.86
 GSM data connection retries:
 - **No more retry flood**: when the modem registered on the network but the data session (GPRS) failed, the connection check retried on every loop iteration with no delay, so the log filled with hundreds of "GPRS connection failed" lines per second, and the 3-attempt limit only applied to multi-mode modems (SIM800L retried forever). Attempts now back off from 10 s up to 5 minutes, failures no longer reset the connection timeout, and every module gives up after the timeout expires three times; in AUTO mode the device then falls back to WiFi when available.
