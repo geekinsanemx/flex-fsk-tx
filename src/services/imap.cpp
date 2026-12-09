@@ -63,8 +63,6 @@ static bool imap_system_enabled = false;
 static uint32_t imap_schedule_generation = 0;
 static IMAPTestStatus imap_test_status[IMAP_MAX_ACCOUNTS];
 
-static std::vector<uint32_t>* message_nums_ptr = nullptr;
-static uint32_t imap_search_count = 0;
 static String from_str, subject_str, body_str;
 
 // =============================================================================
@@ -144,19 +142,7 @@ static IMAPCheckResult imap_check_account(const IMAPAccount& account) {
         return result;
     }
 
-    std::vector<uint32_t> message_nums;
-    message_nums_ptr = &message_nums;
-
-    auto collection_callback = [](ReadyMailIMAP::IMAPCallbackData &data) -> void {
-        if (data.event() == imap_data_event_search && message_nums_ptr) {
-            if (message_nums_ptr->size() < 10) {
-                message_nums_ptr->push_back(data.messageNum());
-            }
-        }
-    };
-
-    bool search_ok = imap_client.search("UID SEARCH UNSEEN", 10, true, collection_callback, true);
-    message_nums_ptr = nullptr;
+    bool search_ok = imap_client.search("UID SEARCH UNSEEN", 10, true, nullptr, true);
 
     if (!search_ok) {
         result.error = "Search failed";
@@ -166,6 +152,7 @@ static IMAPCheckResult imap_check_account(const IMAPAccount& account) {
         return result;
     }
 
+    std::vector<uint32_t> message_nums = imap_client.searchResult();
     result.unread = message_nums.size();
     logMessagef("IMAP: Account %d - Found %d unread messages", account.id, message_nums.size());
 
@@ -212,14 +199,8 @@ static IMAPCheckResult imap_test_connection(const IMAPAccount& account) {
         return result;
     }
 
-    imap_search_count = 0;
-    auto count_callback = [](ReadyMailIMAP::IMAPCallbackData &data) -> void {
-        if (data.event() == imap_data_event_search) {
-            imap_search_count++;
-        }
-    };
-
-    bool search_ok = imap_client.search("UID SEARCH UNSEEN", IMAP_TEST_UNREAD_LIMIT, true, count_callback, true);
+    bool search_ok = imap_client.search("UID SEARCH UNSEEN", IMAP_TEST_UNREAD_LIMIT, true, nullptr, true);
+    uint32_t unread = imap_client.searchResult().size();
     imap_client.close();
     ssl_client.stop();
 
@@ -229,7 +210,7 @@ static IMAPCheckResult imap_test_connection(const IMAPAccount& account) {
         return result;
     }
 
-    result.unread = imap_search_count;
+    result.unread = unread;
     result.success = true;
     logMessagef("IMAP: Account %d test passed - %u unread messages", account.id, (unsigned)result.unread);
     return result;
