@@ -10,7 +10,7 @@
 #ifndef VERSION_H
 #define VERSION_H
 
-#define FIRMWARE_VERSION "v3.8.86"
+#define FIRMWARE_VERSION "v3.8.87"
 
 #define BUILD_DATE __DATE__
 #define BUILD_TIME __TIME__
@@ -132,6 +132,7 @@
  * v3.8.84  - TTGO HUGE_APP PARTITION: TTGO builds (flex-build-upload.sh v1.5.2 and all ttgo-* PlatformIO environments) use huge_app (single 3 MB app, 896 KB SPIFFS, no OTA) instead of min_spiffs (two 1.9 MB OTA slots, 128 KB SPIFFS); the firmware never used OTA, so the second slot was unused space and ttgo-full (all four modules) now fits; first flash over min_spiffs starts with an empty SPIFFS (backup before, restore after), NVS is kept
  * v3.8.85  - IMAP/CHATGPT OVER GSM TRANSPORT: IMAP scheduler always initialized at boot (booting on GSM left IMAP idle after WiFi returned until a reboot), IMAP failures while the network is down or on GSM are retried without counting toward suspension, ChatGPT retries more than 5 min overdue are dropped (CHATGPT_RETRY_STALE_MS), Test Prompt returns 409 on GSM, IMAP/ChatGPT pages show a PAUSED ON GSM notice; only the TLS client for the detected GSM modem is created, at GSM init (the A7670 and SIM800 SSLClient objects, 8.5 KB each, were both static), fixing MBEDTLS_ERR_MPI_ALLOC_FAILED during IMAP certificate verification in GSM builds; IMAP/ChatGPT jobs yield to a reconnecting MQTT and need TLS_MIN_FREE_HEAP / TLS_MIN_LARGEST_BLOCK before starting, deferred IMAP checks do not count toward suspension, worker logs heap and largest block per job; TLS memory is measured as MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT (the heap mbedTLS uses, ESP.getFreeHeap also counts 32-bit IRAM), thresholds 64 KB free / 20 KB block (measured ~54.5 KB per verified IMAP session with MQTT connected, plus margin), each job logs its lowest free heap and usage, failures that hit < 8 KB free are not counted toward IMAP suspension, IMAP waits back off 30 s..5 min with one paused/resumed log line
  * v3.8.86  - GSM GPRS RETRY BACKOFF: GPRS failures after network registration no longer retry on every loop iteration (log flood) - attempts back off 10 s..5 min, failures stop resetting the connection timeout so every module gives up after 3 timeouts (SIM800L used to retry forever), AUTO mode then falls back to WiFi; each failure logs CREG/CGREG/CGATT/CEER from read-only AT queries
+ * v3.8.87  - IMAP SEARCH OUT-OF-MEMORY REBOOT LOOP: the scheduled IMAP check and the IMAP Test passed a data callback to ReadyMail search(), which makes ReadyMail 0.4.2 send FETCH FULL for every result and keep each message context (headers, parts) in memory; with several unread messages the vector growth failed (std::bad_alloc -> abort) while the IMAP and MQTT TLS sessions were open, so the device rebooted on every check while the messages stayed unread; both now search without a callback and read the message numbers from searchResult(), envelopes are still fetched one message at a time while processing
  */
 
 #endif // VERSION_H
