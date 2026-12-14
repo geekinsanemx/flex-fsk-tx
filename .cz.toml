@@ -1,0 +1,14 @@
+[tool.commitizen]
+name = "cz_conventional_commits"
+version_provider = "commitizen"
+version = "3.8.87"
+version_scheme = "semver2"
+tag_format = "v$version"
+version_files = [
+    "src/version.h:FIRMWARE_VERSION",
+]
+update_changelog_on_bump = true
+changelog_incremental = true
+annotated_tag = true
+legacy_tag_formats = ["$version"]
+change_type_map = { feat = "Added", fix = "Fixed", refactor = "Changed", perf = "Changed" }

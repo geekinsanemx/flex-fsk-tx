@@ -550,7 +550,7 @@ String export_user_backup() {
 
     JsonDocument doc;
 
-    doc["version"] = FIRMWARE_VERSION;
+    doc["version"] = "v" FIRMWARE_VERSION;
     doc["timestamp"] = getLocalTimestamp();
 
     JsonObject cfg = doc["config"].to<JsonObject>();

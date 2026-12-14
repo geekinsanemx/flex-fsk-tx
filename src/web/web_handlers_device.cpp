@@ -747,7 +747,7 @@ void handle_backup_settings() {
     String json_backup = export_user_backup();
 
     char filename[80];
-    sprintf(filename, "flex-settings-backup-%s-%lu.json", FIRMWARE_VERSION, millis());
+    sprintf(filename, "flex-settings-backup-v%s-%lu.json", FIRMWARE_VERSION, millis());
 
     webServer.sendHeader("Content-Disposition", "attachment; filename=\"" + String(filename) + "\"");
     webServer.sendHeader("Content-Type", "application/json");

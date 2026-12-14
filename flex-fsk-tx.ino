@@ -210,7 +210,7 @@ void setup() {
     boot_phase = BOOT_NETWORK_PENDING;
     boot_phase_start = millis();
 
-    String startup_msg = "STARTUP: FLEX Paging Message Transmitter " + String(FIRMWARE_VERSION);
+    String startup_msg = "STARTUP: FLEX Paging Message Transmitter v" + String(FIRMWARE_VERSION);
     logMessage(startup_msg.c_str());
 
     Serial.print("AT READY\r\n");

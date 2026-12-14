@@ -1,30 +1,5 @@
 #!/bin/bash
 # flex-build-upload.sh
-# Version: 1.5.2
-# Changelog:
-#   1.5.2 - TTGO builds use the huge_app partition scheme (3 MB app, 896 KB SPIFFS, no OTA)
-#           instead of min_spiffs (1.9 MB app); the firmware does not use OTA, so the
-#           second app slot was unused space
-#   1.5.1 - check_prerequisites() accepts library entries with a pinned version and
-#           reinstalls a library whose installed version differs; ReadyMail is pinned
-#           to 0.4.2 so arduino-cli and PlatformIO builds use the same IMAP client
-#   1.5.0 - Add check_prerequisites(): validates arduino-cli, the esp32:esp32 board core,
-#           and the Arduino libraries required by the requested --enable-* flags before
-#           compiling, auto-installing anything missing (core/libraries only — arduino-cli
-#           itself must be installed manually, see error message). New --skip-prereqs flag
-#           bypasses this check.
-#   1.4.0 - Replace --no-imap/--no-chatgpt/--no-gsm with --enable-rtc/--enable-imap/
-#           --enable-chatgpt/--enable-gsm: RTC, IMAP, ChatGPT and GSM are now all
-#           DISABLED by default and opted into individually via -DENABLE_* compiler
-#           defines, without editing config.h
-#   1.3.0 - Add --no-imap/--no-chatgpt/--no-gsm to include/exclude optional modules
-#           at build time via -DDISABLE_* compiler defines, without editing config.h
-#   1.2.0 - Read version from version.h's FIRMWARE_VERSION instead of grepping the
-#           sketch for CURRENT_VERSION (flex-fsk-tx-v2's per-subsystem-file layout
-#           moved the version macro out of the .ino and renamed it)
-#   1.1.0 - Add -u flag for upload control, -e for EraseFlash=all, build-only mode
-#   1.0.2 - Fix handle_non_ino_file to work with absolute paths
-#   1.0.1 - Support absolute/relative paths, compile from any directory
 # Usage:
 #   ./flex-build-upload.sh [-t ttgo|heltec] [-p /dev/ttyUSBX] [-u] [-e] [--enable-rtc] [--enable-imap] [--enable-chatgpt] [--enable-gsm] [--skip-prereqs] sketch.ino
 #   ./flex-build-upload.sh [-t ttgo|heltec] [-p /dev/ttyUSBX] [-u] [-e] [--enable-rtc] [--enable-imap] [--enable-chatgpt] [--enable-gsm] [--skip-prereqs] backup-file
