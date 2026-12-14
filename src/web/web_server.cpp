@@ -505,7 +505,7 @@ String get_html_header(String title) {
 String get_html_footer() {
     return "<div style='margin-top:40px;padding:20px 0;border-top:1px solid var(--theme-border);text-align:right;font-size:12px;color:var(--theme-nav-inactive);'>"
            "<a href='https://github.com/geekinsanemx/flex-fsk-tx' target='_blank' style='color:var(--theme-accent);text-decoration:none;'>geekinsanemx</a>"
-           " | <span style='color:var(--theme-nav-inactive);'>" + String(FIRMWARE_VERSION) + "</span>"
+           " | <span style='color:var(--theme-nav-inactive);'>v" + String(FIRMWARE_VERSION) + "</span>"
            "</div></div></body></html>";
 }
 

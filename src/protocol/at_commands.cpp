@@ -470,7 +470,7 @@ bool at_parse_command(char* cmd_buffer) {
 
     else if (strcmp(cmd_name, "DEVICE") == 0) {
         if (query_pos != NULL) {
-            Serial.print("+DEVICE_FIRMWARE: ");
+            Serial.print("+DEVICE_FIRMWARE: v");
             Serial.print(FIRMWARE_VERSION);
             Serial.print("\r\n");
 
