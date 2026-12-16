@@ -222,8 +222,8 @@ with `400 {"error":"Expected JSON array of alerts"}`.
 |--------------|--------------|----------|-------------|
 | `endsAt` | FIRING/RESOLVED prefix | ❌ | `"0001-01-01T00:00:00Z"` (Alertmanager's "not yet resolved" sentinel) → `FIRING`; any other value → `RESOLVED`. There is no `status` field lookup. |
 | `labels.alertname` | Alert name | ❌ | Falls back to `"Unknown Alert"` if missing |
-| `labels.capcode` / `labels.pager_capcode` | Target capcode | ❌ | Falls back to the device's default capcode if both are missing |
-| `labels.frequency` / `labels.pager_frequency` | Transmission frequency | ❌ | Falls back to the device's default frequency; MHz/Hz auto-conversion applies the same as `/api` |
+| `labels.capcode` / `labels.pager_capcode` | Target capcode | ❌ | `capcode` wins when present; `pager_capcode` is used only when `capcode` is missing or blank. Falls back to the device's default capcode when both are missing or blank. Valid ranges: 1-1933312 or 2101249-4297068542 |
+| `labels.frequency` / `labels.pager_frequency` | Transmission frequency | ❌ | Same precedence as capcode. Falls back to the device's default frequency when both are missing or blank. A value above 1000 is read as Hz, otherwise MHz. Valid: 400-525 or 862-1000 MHz |
 | `labels.mail_drop` / `labels.pager_mail_drop` | Mail drop flag | ❌ | Default `false` |
 | `annotations.summary` → `annotations.description` → `annotations.message` → `"Alert triggered"` | Message body | ❌ | First non-empty field in this fallback order wins |
 
@@ -255,8 +255,15 @@ same ellipsis rule as `/api`.
 }
 ```
 
-A failed entry (queue full while processing that alert) sets `"success": false` and adds an
-`"error": "Queue is full"` field on that result object, without aborting the rest of the batch.
+A failed entry sets `"success": false` and adds an `"error"` field on that result object, without
+aborting the rest of the batch:
+
+- A present but invalid capcode or frequency label rejects that alert with the reason, for example
+  `"Invalid frequency. Valid: 400-525 or 862-1000 MHz (values above 1000 are read as Hz)"`. The
+  alert is not queued, and its result has no `capcode` or `frequency`. Spaces around a label value
+  are ignored. The same rejection applies when a label is missing and the device default it falls
+  back to (including the default power) is outside the valid ranges.
+- A full queue sets `"error": "Queue is full"`.
 
 **Grafana Disabled** (HTTP 503):
 ```json
@@ -340,16 +347,19 @@ Required form fields: `frequency`, `power`, `capcode`, `message`. Optional: `mai
 of the field, any value, counts as true).
 
 **Capcode validation**: `validate_flex_capcode()` (`flex_protocol.cpp`) accepts
-`1-1933312, 1998849-2031614, 2101249-4297068542` and rejects everything else with HTTP 400
-`{"success":false,"message":"..."}`. This is a materially different (and stricter) check than
-`/api`, which performs no capcode validation at all.
+`1-1933312, 2101249-4297068542` and rejects everything else with HTTP 400
+`{"success":false,"message":"..."}`.
 
-**Known cosmetic bug in the rejection message**: the error text baked into `/send` (and two
-ChatGPT capcode fields) literally prints `"Valid ranges: 1-1933312, 1998849-2031614,
-2101249-4291000000"` — a stale upper bound left over from before firmware `v3.8.71` raised the
-real ceiling to `4297068542`. The validation logic already uses the correct, higher bound; only
-the printed string undersells it. A capcode like `4295000000` is valid and will transmit
-successfully even though it falls outside the range the error message would claim.
+**Known bug in the rejection message**: the error text in `/send` (and in three ChatGPT capcode
+fields) still prints `"Valid ranges: 1-1933312, 1998849-2031614, 2101249-4291000000"`. Two
+parts of that text are wrong:
+- The upper bound is stale. The real ceiling is `4297068542`, so a capcode like `4295000000` is
+  valid and transmits.
+- The `1998849-2031614` window is listed but is not valid. The validator rejects it because the
+  FLEX encoder cannot encode it.
+
+**`/api` and invalid capcodes**: `/api` itself does not validate the capcode. The queue rejects
+an invalid one, and `/api` reports that as `503` `"Queue is full. Please try again later."`.
 
 **Response codes**: **200** if the device was idle (immediate transmission) or **202** if queued
 behind other messages — a real 200/202 split, unlike `/api`. Response shape is

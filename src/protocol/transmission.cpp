@@ -323,6 +323,8 @@ void transmission_task(void* parameter) {
             if (abs(msg->frequency - current_tx_frequency) > 0.0001) {
                 int state = radio.setFrequency(apply_frequency_correction(msg->frequency));
                 if (state != RADIOLIB_ERR_NONE) {
+                    logMessagef("TX: setFrequency %.4f MHz failed (status=%d), message dropped (capcode=%llu)",
+                                msg->frequency, state, msg->capcode);
                     queue_remove_message();
                     continue;
                 }
@@ -332,6 +334,8 @@ void transmission_task(void* parameter) {
             if (abs(msg->power - tx_power) > 0.1) {
                 int state = radio.setOutputPower(msg->power);
                 if (state != RADIOLIB_ERR_NONE) {
+                    logMessagef("TX: setOutputPower %d dBm failed (status=%d), message dropped (capcode=%llu)",
+                                msg->power, state, msg->capcode);
                     queue_remove_message();
                     continue;
                 }
@@ -339,6 +343,7 @@ void transmission_task(void* parameter) {
             }
 
             if (!flex_encode_and_store(msg->capcode, msg->message, msg->mail_drop)) {
+                logMessagef("TX: encode failed, message dropped (capcode=%llu)", msg->capcode);
                 queue_remove_message();
                 continue;
             }

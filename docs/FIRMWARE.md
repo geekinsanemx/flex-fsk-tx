@@ -162,9 +162,10 @@ Examples:
 ### Building with PlatformIO
 
 As an alternative to `arduino-cli`/`scripts/flex-build-upload.sh`, the repository also ships
-a `platformio.ini` at the repo root defining 10 build environments (TTGO/Heltec ×
-wifi/wifi-all/gsm/gsm-rtc/full) that compile the identical source tree — no source file is
-PlatformIO-specific. `platform` is pinned to the
+a `platformio.ini` at the repo root with 10 firmware environments (TTGO/Heltec ×
+wifi/wifi-all/gsm/gsm-rtc/full). They compile the same source tree; no source file is specific
+to PlatformIO. A bare `pio run` builds all 10. Two more environments, `native-ttgo` and
+`native-heltec`, run the host unit tests in `test/`. `platform` is pinned to the
 [pioarduino](https://github.com/pioarduino/platform-espressif32) fork of `espressif32`, since
 the official PlatformIO Registry platform tops out at an older arduino-esp32 core that lacks
 APIs this codebase requires.
@@ -173,6 +174,7 @@ APIs this codebase requires.
 pio run -e ttgo-wifi                              # TTGO, WiFi only (no RTC/IMAP/ChatGPT/GSM)
 pio run -e ttgo-full                               # TTGO, everything enabled
 pio run -e heltec-wifi -t upload -p /dev/ttyUSB0   # Heltec, compile + upload
+pio test -e native-ttgo -e native-heltec           # host unit tests (Unity)
 ```
 
 See `platformio.ini` for the full environment list.
@@ -194,7 +196,8 @@ above remains the primary, documented one.
 3. **Arduino libraries**: the always-required set (RadioLib, U8g2, ArduinoJson,
    PubSubClient) plus whichever libraries the requested `--enable-*` flags need (see the
    table in section 3 below) are checked via `arduino-cli lib list "<Name>"` and installed
-   via `arduino-cli lib install "<Name>"` if missing.
+   via `arduino-cli lib install "<Name>"` if missing. RadioLib (7.7.1) and ReadyMail (0.4.2)
+   are pinned: an installed copy with a different version is replaced by the pinned one.
 
 Every install step prints an explicit `Installing ...` line — nothing happens silently.
 This makes the manual "Arduino IDE Setup" steps below a fallback/reference, not a
@@ -227,7 +230,7 @@ Arduino IDE setups. **Always required** (regardless of any `--enable-*` flag):
 
 | Library | Author | Purpose | Gated by |
 |---------|--------|---------|----------|
-| **RadioLib** | Jan Gromeš | LoRa/FSK radio control | always |
+| **RadioLib** | Jan Gromeš | LoRa/FSK radio control (pinned to 7.7.1; the firmware's TX frequency and power limits are a subset of what it accepts for the SX1276) | always |
 | **U8g2** | oliver | OLED display control | always |
 | **ArduinoJson** | Benoit Blanchon | JSON handling for REST API, Grafana, MQTT, ChatGPT, IMAP, storage | always |
 | **PubSubClient** | Nick O'Leary | MQTT client for bidirectional messaging | always |
