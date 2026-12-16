@@ -3,6 +3,19 @@
 
 #include <stdint.h>
 
+struct RfBand {
+    float min_mhz;
+    float max_mhz;
+};
+
+constexpr RfBand BOARD_RF_BANDS[] = {
+    {400.0f, 525.0f},
+    {862.0f, 1000.0f},
+};
+constexpr int8_t BOARD_TX_POWER_MIN_DBM = 2;
+constexpr int8_t BOARD_TX_POWER_PA_MAX_DBM = 17;
+constexpr int8_t BOARD_TX_POWER_HIGH_DBM = 20;
+
 #if defined(TTGO_LORA32_V21)
 
 constexpr uint8_t LORA_CS_PIN = 18;
