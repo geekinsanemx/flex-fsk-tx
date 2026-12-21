@@ -11,6 +11,7 @@
 #include "../core/tx_lock.h"
 #include "../protocol/transmission.h"
 #include "../protocol/flex_protocol.h"
+#include "../protocol/page_arduino.h"
 #include "../network/network.h"
 #include "../network/gsm.h"
 #include "../network/wifi.h"
@@ -105,15 +106,39 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     String id = doc["id"] | "";
     uint64_t timestamp = doc["ts"] | 0;
 
-    bool capcode_from_msg = !doc["capcode"].isNull();
-    bool frequency_from_msg = !doc["frequency"].isNull();
-    bool power_from_msg = !doc["power"].isNull();
-
-    uint64_t capcode = capcode_from_msg ? doc["capcode"] : settings.default_capcode;
-    float frequency = frequency_from_msg ? doc["frequency"] : settings.default_frequency;
-    float power = power_from_msg ? doc["power"] : settings.default_txpower;
     bool mail_drop_from_msg = !doc["mail_drop"].isNull();
     bool mail_drop = mail_drop_from_msg ? doc["mail_drop"] : false;
+
+    char capcode_buffer[24];
+    char frequency_buffer[24];
+    char power_buffer[24];
+    PageInput input;
+    input.capcode = page_json_field(doc["capcode"], capcode_buffer, sizeof(capcode_buffer));
+    input.frequency = page_json_field(doc["frequency"], frequency_buffer, sizeof(frequency_buffer));
+    input.power = page_json_field(doc["power"], power_buffer, sizeof(power_buffer));
+    bool capcode_from_msg = !page_is_blank(input.capcode);
+    bool frequency_from_msg = !page_is_blank(input.frequency);
+    bool power_from_msg = !page_is_blank(input.power);
+
+    PageParams resolved;
+    PageError page_error = page_params_resolve(input, page_params_defaults(), &resolved);
+    if (page_error != PageError::None) {
+        const char* reason = page_error_message(page_error);
+        logMessagef("MQTT: Message rejected - %s (capcode=%.32s, frequency=%.32s, power=%.32s)",
+                    reason,
+                    page_is_blank(input.capcode) ? "default" : input.capcode,
+                    page_is_blank(input.frequency) ? "default" : input.frequency,
+                    page_is_blank(input.power) ? "default" : input.power);
+        mqtt_publish_status(String("Message rejected: ") + reason);
+        if (id.length() > 0) {
+            sendDeliveryAck(id, "failed");
+        }
+        return;
+    }
+
+    uint64_t capcode = resolved.capcode;
+    float frequency = resolved.frequency_mhz;
+    int power = (int)resolved.power_dbm;
 
     if (msg.length() == 0) {
         logMessage("MQTT: Message rejected - missing mandatory 'message' field");
@@ -128,12 +153,6 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
             logMessage("MQTT: Unknown type '" + type + "' - defaulting to 'paging'");
         }
         type = "paging";
-    }
-
-    float original_frequency = frequency;
-    if (frequency >= 1000.0) {
-        frequency = frequency / 1000000.0;
-        logMessagef("MQTT: Converted frequency from %.0f Hz to %.6f MHz", original_frequency, frequency);
     }
 
     String paging_message;

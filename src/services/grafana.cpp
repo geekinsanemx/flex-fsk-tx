@@ -9,6 +9,7 @@
 #include "../core/storage.h"
 #include "../protocol/transmission.h"
 #include "../protocol/flex_protocol.h"
+#include "../protocol/page_arduino.h"
 #include "../core/display.h"
 #include "../web/web_server.h"
 #include "../services/mqtt.h"
@@ -323,32 +324,33 @@ void handle_grafana_webhook() {
         }
         result["alert_name"] = alert_name;
 
-        uint64_t capcode = settings.default_capcode;
-        if (labels["capcode"].is<uint64_t>()) {
-            capcode = labels["capcode"];
-        } else if (labels["capcode"].is<String>()) {
-            capcode = strtoull(labels["capcode"].as<String>().c_str(), nullptr, 10);
-        } else if (labels["pager_capcode"].is<uint64_t>()) {
-            capcode = labels["pager_capcode"];
-        } else if (labels["pager_capcode"].is<String>()) {
-            capcode = strtoull(labels["pager_capcode"].as<String>().c_str(), nullptr, 10);
+        char capcode_buffer[24];
+        char frequency_buffer[24];
+        PageInput input;
+        input.capcode = page_json_field(labels["capcode"], capcode_buffer, sizeof(capcode_buffer));
+        if (page_is_blank(input.capcode)) {
+            input.capcode = page_json_field(labels["pager_capcode"], capcode_buffer, sizeof(capcode_buffer));
         }
+        input.frequency = page_json_field(labels["frequency"], frequency_buffer, sizeof(frequency_buffer));
+        if (page_is_blank(input.frequency)) {
+            input.frequency = page_json_field(labels["pager_frequency"], frequency_buffer, sizeof(frequency_buffer));
+        }
+        input.power = nullptr;
+
+        PageParams resolved;
+        PageError page_error = page_params_resolve(input, page_params_defaults(), &resolved);
+        if (page_error != PageError::None) {
+            const char* reason = page_error_message(page_error);
+            result["success"] = false;
+            result["error"] = reason;
+            failed++;
+            logMessage("GRAFANA: Alert " + String(i + 1) + " rejected - " + alert_name + " - " + reason);
+            continue;
+        }
+
+        uint64_t capcode = resolved.capcode;
+        float frequency = resolved.frequency_mhz;
         result["capcode"] = capcode;
-
-        float frequency = settings.default_frequency;
-        if (labels["frequency"].is<float>()) {
-            frequency = labels["frequency"];
-        } else if (labels["frequency"].is<String>()) {
-            frequency = atof(labels["frequency"].as<String>().c_str());
-        } else if (labels["pager_frequency"].is<float>()) {
-            frequency = labels["pager_frequency"];
-        } else if (labels["pager_frequency"].is<String>()) {
-            frequency = atof(labels["pager_frequency"].as<String>().c_str());
-        }
-
-        if (frequency > 1000.0) {
-            frequency = frequency / 1000000.0;
-        }
         result["frequency"] = frequency;
 
         bool mail_drop = false;
@@ -386,7 +388,7 @@ void handle_grafana_webhook() {
         result["message"] = final_message;
         result["truncated"] = message_was_truncated;
 
-        if (queue_add_message(capcode, frequency, settings.default_txpower, mail_drop, final_message.c_str())) {
+        if (queue_add_message(capcode, frequency, resolved.power_dbm, mail_drop, final_message.c_str())) {
             result["success"] = true;
             successful++;
             logMessage("GRAFANA: Alert " + String(i + 1) + " queued - " + alert_name + " (capcode=" + String(capcode) + ")");

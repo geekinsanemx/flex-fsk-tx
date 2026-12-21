@@ -5,6 +5,7 @@
 #include "../core/config.h"
 #include "../core/logging.h"
 #include "../core/storage.h"
+#include "../protocol/page.h"
 #include "../protocol/transmission.h"
 
 static unsigned long last_emr_transmission = 0;
@@ -19,19 +20,7 @@ float apply_frequency_correction(float base_freq) {
 }
 
 bool validate_flex_capcode(uint64_t capcode) {
-    if (capcode < 1 || capcode > 4297068542ULL) {
-        return false;
-    }
-
-    if (capcode >= 1933313UL && capcode <= 1998848UL) {
-        return false;
-    }
-
-    if (capcode >= 2031615UL && capcode <= 2101248UL) {
-        return false;
-    }
-
-    return true;
+    return page_capcode_valid(capcode);
 }
 
 // =============================================================================

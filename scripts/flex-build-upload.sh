@@ -124,7 +124,7 @@ function check_prerequisites() {
         }
     fi
 
-    local required_libs=("RadioLib" "U8g2" "ArduinoJson" "PubSubClient")
+    local required_libs=("RadioLib@7.7.1" "U8g2" "ArduinoJson" "PubSubClient")
     for define in "${MODULE_DEFINES[@]}"; do
         case "${define}" in
             -DENABLE_RTC)  required_libs+=("RTClib") ;;

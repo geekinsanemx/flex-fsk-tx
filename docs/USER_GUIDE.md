@@ -123,7 +123,7 @@ The main page (`/`) is where you'll send most of your FLEX messages.
 
 1. **Capcode** (Required):
    - Target pager capcode (7-10 digits)
-   - Valid ranges: 1-1933312, 1998849-2031614, 2101249-4297068542
+   - Valid ranges: 1-1933312, 2101249-4297068542
    - Examples: `1234567`, `8901234567`
 
 2. **Message** (Required):
@@ -447,6 +447,20 @@ curl -X POST http://192.168.1.100/api \
 - Publish/subscribe to MQTT topics
 - Receive messages from MQTT broker and transmit via pager
 - Send pager transmission confirmations back to MQTT
+
+**MQTT message fields**: `message` is required. `capcode`, `frequency` and `power` are optional:
+
+| Field | Missing, `null` or blank | Valid values |
+|-------|--------------------------|--------------|
+| `capcode` | Device default capcode | 1-1933312 or 2101249-4297068542 |
+| `frequency` | Device default frequency | 400-525 or 862-1000 MHz. A value above 1000 is read as Hz (`931937500` = 931.9375 MHz) |
+| `power` | Device default power | Whole dBm: 2-17 or 20 |
+
+A field that is present but invalid rejects the whole message. Examples: `600` MHz, `18` dBm, or
+`10.5` dBm. The message is not queued. The device publishes the status
+`Message rejected: <reason>`, and a `failed` delivery ack when the payload has an `id`. Spaces
+around a value are ignored. The same rejection applies when a field is missing and the device
+default it falls back to is outside these ranges.
 
 **ChatGPT Scheduled Prompts**:
 - Schedule recurring ChatGPT queries

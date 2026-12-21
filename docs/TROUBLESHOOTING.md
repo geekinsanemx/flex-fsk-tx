@@ -590,7 +590,7 @@ Message part 2 of 2
 
 2. **Capcode Validation**:
    ```bash
-   # Valid capcode ranges: 1-1933312, 1998849-2031614, 2101249-4297068542
+   # Valid capcode ranges: 1-1933312, 2101249-4297068542
    AT+MSG=1234567     # OK - valid range
    AT+MSG=0           # ERROR - too low
    AT+MSG=5000000000  # ERROR - too high
