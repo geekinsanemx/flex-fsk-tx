@@ -10,7 +10,7 @@
 #ifndef VERSION_H
 #define VERSION_H
 
-#define FIRMWARE_VERSION "3.8.88"
+#define FIRMWARE_VERSION "3.8.89"
 
 #define BUILD_DATE __DATE__
 #define BUILD_TIME __TIME__
