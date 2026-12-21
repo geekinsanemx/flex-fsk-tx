@@ -135,7 +135,7 @@ The main page (`/`) is where you'll send most of your FLEX messages.
 
 3. **Frequency** (Required):
    - Transmission frequency in MHz
-   - Range: 400.0 to 1000.0 MHz
+   - Range: 400-525 or 862-1000 MHz
    - Common examples:
      - `931.9375` MHz (firmware default — `TX_FREQ_DEFAULT` in `config.h`)
      - `929.6625` MHz (US common)
@@ -143,7 +143,7 @@ The main page (`/`) is where you'll send most of your FLEX messages.
 
 4. **Power** (Required):
    - Transmit power in dBm
-   - Range: 0 to 20 dBm
+   - Range: 2-17 or 20 dBm
    - Recommended: 10 dBm for most applications
 
 5. **Mail Drop** (Optional):
@@ -457,10 +457,41 @@ curl -X POST http://192.168.1.100/api \
 | `power` | Device default power | Whole dBm: 2-17 or 20 |
 
 A field that is present but invalid rejects the whole message. Examples: `600` MHz, `18` dBm, or
-`10.5` dBm. The message is not queued. The device publishes the status
-`Message rejected: <reason>`, and a `failed` delivery ack when the payload has an `id`. Spaces
-around a value are ignored. The same rejection applies when a field is missing and the device
+`10.5` dBm. The message is not queued and the device publishes the status
+`Message rejected: <reason>`. Spaces around a value are ignored. Numbers must be plain decimals
+(no hexadecimal or exponent). The same rejection applies when a field is missing and the device
 default it falls back to is outside these ranges.
+
+Optional delivery fields:
+
+| Field | Meaning |
+|-------|---------|
+| `id` | Message ID for tracking: up to 40 characters of `A-Z a-z 0-9 - _`. With a valid `id` the device reports delivery acks for it. The `id` does not filter messages: a message received twice is transmitted twice. A longer or invalid `id` is transmitted without acks |
+| `ts` | Unix time in seconds when the message was created; a decimal value is truncated to whole seconds. A `ts` that is not a number is rejected. When the device has valid time, a message older than 1 hour, or with a `ts` more than 5 minutes in the future or in milliseconds, is rejected; before the device has valid time a live message is accepted. Without `ts` the message is accepted |
+
+**Delivery acks**: for a message with a valid `id`, the device publishes one ack with its final result on
+its publish (status) topic:
+
+```json
+{"type":"delivery_ack","message_id":"<id>","status":"<status>","device":"<client id>","timestamp":1797326238,"reason":"<only for rejected or failed>"}
+```
+
+| `status` | When |
+|----------|------|
+| `transmitted` | Sent over the air |
+| `rejected` | Will not be sent: invalid field, missing message, invalid JSON, expired or invalid `ts`, or the message could not be encoded |
+| `failed` | Not sent this time: queue full or radio error |
+
+The device keeps one ack slot for every message its transmit queue can hold, so a full burst of
+messages does not lose acks. An ack can still be lost if the connection drops while it is published or
+the device restarts before publishing it; the message then stays unconfirmed on the server.
+
+**Recovery after being offline**: the device connects with a persistent MQTT session (clean session off)
+and subscribes with QoS 1, using its client ID (`MQTT Thing Name`) as the session identity. While a
+device is disconnected the broker keeps the QoS 1 messages for that client ID and delivers them when it
+reconnects, so every device recovers its own copy regardless of the other devices. On AWS IoT Core the
+session is kept for 1 hour by default. A message that the device received but did not transmit before a
+restart is not delivered again.
 
 **ChatGPT Scheduled Prompts**:
 - Schedule recurring ChatGPT queries
@@ -670,7 +701,7 @@ After factory reset, repeat the initial WiFi setup process.
 **Messages not sending**:
 1. Verify all form fields are filled correctly
 2. Check capcode format (numeric only)
-3. Ensure frequency is within valid range (400-1000 MHz)
+3. Ensure frequency is within valid range (400-525 or 862-1000 MHz)
 4. Check antenna connection
 5. If frequency appears offset in SDR: Use PPM correction in Configuration page (0.02 precision)
 

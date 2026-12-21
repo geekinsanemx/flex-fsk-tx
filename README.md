@@ -94,7 +94,7 @@ The built-in web interface (Carbon Black theme). Click a screenshot to open the 
 | Radio | Semtech SX1276 | Semtech SX1276 |
 | Display | 0.96" OLED, 128x64 (SSD1306) | 0.96" OLED, 128x64 (SSD1306) |
 | Serial (Linux) | typically `/dev/ttyACM0` | typically `/dev/ttyUSB0` |
-| TX power | -9 to 20 dBm | -9 to 20 dBm |
+| TX power | 2-17 or 20 dBm | 2-17 or 20 dBm |
 | Message length | up to 248 characters | up to 248 characters |
 
 Both boards share this same firmware; board selection is a compile-time `#define`
@@ -250,10 +250,10 @@ New to the project? Start with [docs/QUICKSTART.md](docs/QUICKSTART.md).
 
 - **Protocol**: FLEX (Forward Link EXchange) paging standard, FSK modulation
 - **Data rate**: 1.6 kbps, 5 kHz frequency deviation, 10.4 kHz receive bandwidth
-- **Frequency range**: 400-1000 MHz (hardware dependent); unified default `931.9375` MHz
+- **Frequency range**: 400-525 or 862-1000 MHz (the usable band depends on the board variant's antenna matching); unified default `931.9375` MHz
   (`TX_FREQ_DEFAULT` in `config.h`)
-- **TX power**: -9 to 20 dBm
-- **Capcode range**: 1 to 4,297,068,542
+- **TX power**: 2-17 or 20 dBm (whole dBm)
+- **Capcode range**: 1-1,933,312 or 2,101,249-4,297,068,542
 - **Message length**: up to 248 characters (auto-truncated if longer)
 - **Serial**: 115200 baud, 8N1
 - **WiFi**: 802.11 b/g/n (2.4 GHz), WPA2-PSK, DHCP or static IP

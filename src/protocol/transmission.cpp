@@ -8,6 +8,9 @@
 #include "../core/display.h"
 #include "../core/tx_lock.h"
 #include "../protocol/flex_protocol.h"
+#include "../protocol/delivery_arduino.h"
+
+static_assert(ACK_QUEUE_SIZE >= MAX_QUEUE_SIZE, "every queued message needs a slot for its delivery ack");
 
 volatile device_state_t device_state = STATE_IDLE;
 device_state_t previous_state = STATE_IDLE;
@@ -109,7 +112,8 @@ bool queue_is_full() {
     return queue_count >= MAX_QUEUE_SIZE;
 }
 
-bool queue_add_message(uint64_t capcode, float frequency, int power, bool mail_drop, const char* message) {
+bool queue_add_message(uint64_t capcode, float frequency, int power, bool mail_drop, const char* message,
+                       const char* message_id) {
 
     if (!validate_flex_capcode(capcode)) {
         logMessagef("QUEUE: Rejected message - invalid capcode %llu", capcode);
@@ -133,6 +137,8 @@ bool queue_add_message(uint64_t capcode, float frequency, int power, bool mail_d
     converted_message = truncate_message_with_ellipsis(converted_message);
     strncpy(msg->message, converted_message.c_str(), MAX_FLEX_MESSAGE_LENGTH);
     msg->message[MAX_FLEX_MESSAGE_LENGTH] = '\0';
+    strncpy(msg->message_id, message_id != nullptr ? message_id : "", DELIVERY_ID_MAX_LEN);
+    msg->message_id[DELIVERY_ID_MAX_LEN] = '\0';
 
     queue_tail = (queue_tail + 1) % MAX_QUEUE_SIZE;
     queue_count = queue_count + 1;
@@ -210,7 +216,7 @@ static void apply_pending_tx_power() {
     }
 }
 
-static void transmit_current_buffer(int total_length) {
+static TxOutcome transmit_current_buffer(int total_length) {
     current_tx_total_length = total_length;
 
     LED_ON();
@@ -274,20 +280,31 @@ static void transmit_current_buffer(int total_length) {
     LED_OFF();
 
     flash_guard_give();
+    TxOutcome outcome = TxOutcome::Sent;
     if (radio_start_transmit_status != RADIOLIB_ERR_NONE) {
         logMessagef("FLEX: Transmission failed to start (status=%d)", radio_start_transmit_status);
+        outcome = TxOutcome::StartFailed;
     } else if (refill_timed_out) {
         logMessagef("FLEX: FIFO refill timed out (%d of %d bytes unsent)",
                   current_tx_remaining_length, current_tx_total_length);
+        outcome = TxOutcome::RefillTimeout;
     } else if (drain_timed_out) {
         logMessagef("FLEX: FIFO drain timed out (len=%d) - transmission may be truncated",
                   current_tx_total_length);
+        outcome = TxOutcome::DrainTimeout;
     } else {
         logMessagef("FLEX: Message sent successfully (capcode=%llu, freq=%.4f MHz, power=%.1f dBm)",
                   current_tx_capcode, current_tx_frequency, tx_power);
     }
 
     display_update_requested = true;
+    return outcome;
+}
+
+static void finish_delivery(const QueuedMessage* msg, DeliveryState state, DeliveryReason reason) {
+    if (msg->message_id[0] != '\0') {
+        delivery_ack(msg->message_id, state, reason);
+    }
 }
 
 void transmission_task(void* parameter) {
@@ -325,6 +342,7 @@ void transmission_task(void* parameter) {
                 if (state != RADIOLIB_ERR_NONE) {
                     logMessagef("TX: setFrequency %.4f MHz failed (status=%d), message dropped (capcode=%llu)",
                                 msg->frequency, state, msg->capcode);
+                    finish_delivery(msg, DeliveryState::Failed, DeliveryReason::RadioConfig);
                     queue_remove_message();
                     continue;
                 }
@@ -336,6 +354,7 @@ void transmission_task(void* parameter) {
                 if (state != RADIOLIB_ERR_NONE) {
                     logMessagef("TX: setOutputPower %d dBm failed (status=%d), message dropped (capcode=%llu)",
                                 msg->power, state, msg->capcode);
+                    finish_delivery(msg, DeliveryState::Failed, DeliveryReason::RadioConfig);
                     queue_remove_message();
                     continue;
                 }
@@ -344,13 +363,16 @@ void transmission_task(void* parameter) {
 
             if (!flex_encode_and_store(msg->capcode, msg->message, msg->mail_drop)) {
                 logMessagef("TX: encode failed, message dropped (capcode=%llu)", msg->capcode);
+                finish_delivery(msg, delivery_state_for_failure(DeliveryReason::EncodeFailed), DeliveryReason::EncodeFailed);
                 queue_remove_message();
                 continue;
             }
 
             current_tx_capcode = msg->capcode;
 
-            transmit_current_buffer(current_tx_total_length);
+            DeliveryReason reason = DeliveryReason::None;
+            DeliveryState state = delivery_state_for_tx(transmit_current_buffer(current_tx_total_length), &reason);
+            finish_delivery(msg, state, reason);
 
             queue_remove_message();
         }

@@ -7,9 +7,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static constexpr uint64_t CAPCODE_SHORT_MAX = 1933312ULL;
-static constexpr uint64_t CAPCODE_LONG_MIN = 2101249ULL;
-static constexpr uint64_t CAPCODE_LONG_MAX = 4297068542ULL;
 static constexpr double FREQUENCY_HZ_THRESHOLD = 1000.0;
 static constexpr double HZ_PER_MHZ = 1000000.0;
 static constexpr size_t FIELD_MAX_LEN = 32;
@@ -20,7 +17,7 @@ static_assert(sizeof(BOARD_RF_BANDS) / sizeof(BOARD_RF_BANDS[0]) == 2 &&
               "PageError::Frequency message must match BOARD_RF_BANDS");
 static_assert(BOARD_TX_POWER_MIN_DBM == 2 && BOARD_TX_POWER_PA_MAX_DBM == 17 && BOARD_TX_POWER_HIGH_DBM == 20,
               "PageError::Power message must match the board TX power limits");
-static_assert(CAPCODE_SHORT_MAX == 1933312ULL && CAPCODE_LONG_MIN == 2101249ULL && CAPCODE_LONG_MAX == 4297068542ULL,
+static_assert(PAGE_CAPCODE_SHORT_MAX == 1933312ULL && PAGE_CAPCODE_LONG_MIN == 2101249ULL && PAGE_CAPCODE_LONG_MAX == 4297068542ULL,
               "PageError::Capcode message must match the capcode ranges");
 
 static bool is_space(char c) {
@@ -57,8 +54,8 @@ static bool trim_field(const char* value, char* out) {
 }
 
 bool page_capcode_valid(uint64_t capcode) {
-    return (capcode >= 1 && capcode <= CAPCODE_SHORT_MAX) ||
-           (capcode >= CAPCODE_LONG_MIN && capcode <= CAPCODE_LONG_MAX);
+    return (capcode >= 1 && capcode <= PAGE_CAPCODE_SHORT_MAX) ||
+           (capcode >= PAGE_CAPCODE_LONG_MIN && capcode <= PAGE_CAPCODE_LONG_MAX);
 }
 
 bool page_frequency_valid(double frequency_mhz) {
@@ -80,7 +77,35 @@ bool page_power_valid(double power_dbm) {
     return power_dbm == (double)BOARD_TX_POWER_HIGH_DBM;
 }
 
+static bool is_digit(char c) {
+    return c >= '0' && c <= '9';
+}
+
+static bool is_plain_decimal(const char* value) {
+    const char* p = value;
+    if (*p == '-') {
+        ++p;
+    }
+    size_t integer_digits = 0;
+    while (is_digit(*p)) {
+        ++p;
+        ++integer_digits;
+    }
+    size_t fraction_digits = 0;
+    if (*p == '.') {
+        ++p;
+        while (is_digit(*p)) {
+            ++p;
+            ++fraction_digits;
+        }
+    }
+    return *p == '\0' && (integer_digits + fraction_digits) > 0;
+}
+
 static bool parse_number(const char* value, double* out) {
+    if (!is_plain_decimal(value)) {
+        return false;
+    }
     char* end = nullptr;
     double parsed = strtod(value, &end);
     if (end == value || *end != '\0' || !isfinite(parsed)) {
@@ -132,26 +157,40 @@ static bool parse_power(const char* value, int8_t* out) {
     return true;
 }
 
+bool page_parse_capcode(const char* value, uint64_t* out) {
+    char field[FIELD_MAX_LEN];
+    uint64_t capcode = 0;
+    if (page_is_blank(value) || !trim_field(value, field) || !parse_capcode(field, &capcode) ||
+        !page_capcode_valid(capcode)) {
+        return false;
+    }
+    *out = capcode;
+    return true;
+}
+
+bool page_parse_frequency(const char* value, float* out) {
+    char field[FIELD_MAX_LEN];
+    return !page_is_blank(value) && trim_field(value, field) && parse_frequency(field, out);
+}
+
+bool page_parse_power(const char* value, int8_t* out) {
+    char field[FIELD_MAX_LEN];
+    return !page_is_blank(value) && trim_field(value, field) && parse_power(field, out);
+}
+
 PageError page_params_resolve(const PageInput& input, const PageParams& defaults, PageParams* out) {
     PageParams resolved = defaults;
-    char field[FIELD_MAX_LEN];
 
-    if (!page_is_blank(input.capcode)) {
-        if (!trim_field(input.capcode, field) || !parse_capcode(field, &resolved.capcode)) {
-            return PageError::Capcode;
-        }
+    if (!page_is_blank(input.capcode) && !page_parse_capcode(input.capcode, &resolved.capcode)) {
+        return PageError::Capcode;
     }
 
-    if (!page_is_blank(input.frequency)) {
-        if (!trim_field(input.frequency, field) || !parse_frequency(field, &resolved.frequency_mhz)) {
-            return PageError::Frequency;
-        }
+    if (!page_is_blank(input.frequency) && !page_parse_frequency(input.frequency, &resolved.frequency_mhz)) {
+        return PageError::Frequency;
     }
 
-    if (!page_is_blank(input.power)) {
-        if (!trim_field(input.power, field) || !parse_power(field, &resolved.power_dbm)) {
-            return PageError::Power;
-        }
+    if (!page_is_blank(input.power) && !page_parse_power(input.power, &resolved.power_dbm)) {
+        return PageError::Power;
     }
 
     if (!page_capcode_valid(resolved.capcode)) {

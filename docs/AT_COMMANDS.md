@@ -93,11 +93,11 @@ tiered/versioned subset — every command below is available on every build of t
 
 | Command | Type | Parameters | Response | Description |
 |---------|------|------------|----------|-------------|
-| `AT+FREQ=<value>` | Set | `<value>`: 400.0-1000.0 (MHz) | `OK` / `ERROR` | Set transmission frequency |
+| `AT+FREQ=<value>` | Set | `<value>`: 400-525 or 862-1000 MHz; a value above 1000 is read as Hz | `OK` / `ERROR` | Set transmission frequency |
 | `AT+FREQ?` | Query | None | `+FREQ: <value>`<br>`OK` | Query current frequency setting |
 | `AT+FREQPPM=<value>` | Set | `<value>`: -50.0 to +50.0 (PPM) | `OK` / `ERROR` | Set frequency correction in PPM |
 | `AT+FREQPPM?` | Query | None | `+FREQPPM: <value>`<br>`OK` | Query current frequency correction |
-| `AT+POWER=<value>` | Set | `<value>`: -9 to 20 (dBm) | `OK` / `ERROR` | Set transmission power |
+| `AT+POWER=<value>` | Set | `<value>`: 2-17 or 20 dBm | `OK` / `ERROR` | Set transmission power |
 | `AT+POWER?` | Query | None | `+POWER: <value>`<br>`OK` | Query current power setting |
 
 ### Message Transmission Commands
@@ -105,7 +105,7 @@ tiered/versioned subset — every command below is available on every build of t
 | Command | Type | Parameters | Response | Description |
 |---------|------|------------|----------|-------------|
 | `AT+SEND=<length>` | Execute | `<length>`: 1-2048 (bytes) | `+SEND: READY` | Initiate binary FLEX-frame transmission (host encodes locally, e.g. via the [host CLI](../host/README.md)/tinyflex) |
-| `AT+MSG=<capcode>` | Execute | `<capcode>`: target capcode | `+MSG: READY`, then send the text and press Enter | Send FLEX message with on-device encoding |
+| `AT+MSG=<capcode>` | Execute | `<capcode>`: 1-1933312 or 2101249-4297068542 | `+MSG: READY`, then send the text and press Enter. An invalid capcode answers `ERROR` before `+MSG: READY` | Send FLEX message with on-device encoding |
 
 There is no AT command for the FLEX mail-drop bit — it is set purely by the local encoder used
 ahead of `AT+SEND` (see the host CLI's `-m/--maildrop`). `AT+MSG` has no mail-drop equivalent.
@@ -124,14 +124,14 @@ ahead of `AT+SEND` (see the host CLI's `-m/--maildrop`). `AT+MSG` has no mail-dr
 | Command | Type | Parameters | Response | Description |
 |---------|------|------------|----------|-------------|
 | `AT+FLEX?` | Query | None | `+FLEX_CAPCODE: <v>`<br>`+FLEX_FREQUENCY: <v>`<br>`+FLEX_POWER: <v>`<br>`OK` | Query default FLEX settings |
-| `AT+FLEX=CAPCODE,<value>` | Set | Capcode > 0 | `OK` / `ERROR` | Set default capcode |
-| `AT+FLEX=FREQUENCY,<value>` | Set | 400.0-1000.0 (MHz) | `OK` / `ERROR` | Set default frequency |
-| `AT+FLEX=POWER,<value>` | Set | 0.0-20.0 (dBm) | `OK` / `ERROR` | Set default power |
+| `AT+FLEX=CAPCODE,<value>` | Set | 1-1933312 or 2101249-4297068542 | `OK` / `ERROR` | Set default capcode |
+| `AT+FLEX=FREQUENCY,<value>` | Set | 400-525 or 862-1000 MHz | `OK` / `ERROR` | Set default frequency |
+| `AT+FLEX=POWER,<value>` | Set | 2-17 or 20 dBm | `OK` / `ERROR` | Set default power |
 
 Every `AT+FLEX=...`/`AT+NETWORK=...`/`AT+WIFI=...` set auto-saves via `save_runtime_settings()` —
-there is no separate save command. Note the default-power range for `AT+FLEX=POWER,...`
-(0.0-20.0) differs from the immediate `AT+POWER=` range (-9 to 20) — this reflects the firmware's
-actual validation, not a documentation inconsistency.
+there is no separate save command. `AT+POWER`, `AT+FREQ`, `AT+MSG` and `AT+FLEX=...` share the
+same validation as the REST API and MQTT: numbers are plain decimals (no hexadecimal or exponent),
+power is whole dBm (2-17 or 20 dBm) and frequency is 400-525 or 862-1000 MHz.
 
 ### Device Status Commands
 
@@ -361,10 +361,10 @@ AT+LOGS?
 
 ### Parameter Validation
 
-- **Frequency**: 400.0 to 1000.0 MHz (`AT+FREQ`, `AT+FLEX=FREQUENCY,...`)
-- **Power**: -9 to 20 dBm (`AT+POWER`); 0.0 to 20.0 dBm (`AT+FLEX=POWER,...`)
+- **Frequency**: 400-525 or 862-1000 MHz (`AT+FREQ`, `AT+FLEX=FREQUENCY,...`); a value above 1000 is read as Hz
+- **Power**: 2-17 or 20 dBm, whole numbers (`AT+POWER`, `AT+FLEX=POWER,...`)
 - **Frequency correction**: -50.0 to +50.0 PPM
-- **Capcode**: numeric, > 0
+- **Capcode**: 1-1933312 or 2101249-4297068542
 - **Binary data length**: 1-2048 bytes
 - **FLEX message**: maximum 248 characters (both TTGO and Heltec)
 - **WiFi SSID**: 1-32 characters; **password**: 0-64 characters
@@ -504,8 +504,8 @@ curl -X POST http://DEVICE_IP/api \
 | **MCU** | ESP32 (240MHz dual-core Xtensa LX6) |
 | **Radio Chipset** | SX1276 (433/868/915 MHz) |
 | **Serial Port** | `/dev/ttyACM0` (Linux), `COM3+` (Windows) |
-| **Power Range** | -9 to +20 dBm |
-| **Frequency Range** | 400-1000 MHz |
+| **Power Range** | 2-17 or 20 dBm |
+| **Frequency Range** | 400-525 or 862-1000 MHz |
 | **Max Message Length** | 248 characters |
 | **Default Frequency** | 931.9375 MHz |
 | **Display** | 128x64 OLED (U8g2 library) |
@@ -518,8 +518,8 @@ curl -X POST http://DEVICE_IP/api \
 | **MCU** | ESP32 (240MHz dual-core Xtensa LX6) |
 | **Radio Chipset** | SX1276 (433/868/915 MHz) |
 | **Serial Port** | `/dev/ttyUSB0` (Linux), `COM4+` (Windows) |
-| **Power Range** | -9 to +20 dBm |
-| **Frequency Range** | 400-1000 MHz |
+| **Power Range** | 2-17 or 20 dBm |
+| **Frequency Range** | 400-525 or 862-1000 MHz |
 | **Max Message Length** | 248 characters |
 | **Default Frequency** | 931.9375 MHz |
 | **Display** | 128x64 OLED (Heltec library) |

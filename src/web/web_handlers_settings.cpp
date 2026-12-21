@@ -18,9 +18,16 @@
 #include "../services/mqtt.h"
 #include "../services/imap.h"
 #include "../protocol/transmission.h"
+#include "../protocol/page_arduino.h"
 #include "../../include/boards/boards.h"
 #include <WiFi.h>
 #include <ArduinoJson.h>
+
+static String power_invalid_js(const char* variable) {
+    String v = variable;
+    return "!(Number.isInteger(" + v + ") && ((" + v + " >= " + String(BOARD_TX_POWER_MIN_DBM) + " && " + v + " <= " +
+           String(BOARD_TX_POWER_PA_MAX_DBM) + ") || " + v + " === " + String(BOARD_TX_POWER_HIGH_DBM) + "))";
+}
 
 // =============================================================================
 // FORWARD DECLARATIONS (file-local helpers)
@@ -580,8 +587,8 @@ void handle_configuration() {
                              "function validateConfigPower() {"
                              "  var p = document.getElementById('tx_power');"
                              "  if (!p) return;"
-                             "  var val = parseInt(p.value);"
-                             "  if (val < 0 || val > 20) {"
+                             "  var val = Number(p.value);"
+                             "  if (" + power_invalid_js("val") + ") {"
                              "    p.style.borderColor = '#e74c3c';"
                              "    p.style.backgroundColor = '#fdf2f2';"
                              "  } else {"
@@ -609,15 +616,6 @@ void handle_configuration() {
                              "      select.disabled = true;"
                              "    }"
                              "    "
-                             "    var txPowerEl = document.getElementById('tx_power');"
-                             "    if (txPowerEl) {"
-                             "      var p = parseInt(txPowerEl.value);"
-                             "      if (p < 0 || p > 20) {"
-                             "        e.preventDefault();"
-                             "        alert('TX Power must be between 0 and 20 dBm');"
-                             "        return false;"
-                             "      }"
-                             "    }"
                              "  });"
                              "}"
                              "</script>";
@@ -813,8 +811,25 @@ void handle_configuration() {
     webServer.sendContent("");
 }
 
+static void send_settings_error(PageError error) {
+    JsonDocument error_doc;
+    error_doc["success"] = false;
+    error_doc["error"] = page_error_message(error);
+    error_doc["message"] = page_error_message(error);
+    String error_body;
+    serializeJson(error_doc, error_body);
+    webServer.send(400, "application/json", error_body);
+}
+
 void handle_save_config() {
     reset_oled_timeout();
+
+    int8_t requested_power = 0;
+    bool power_requested = webServer.hasArg("tx_power") && !page_is_blank(webServer.arg("tx_power").c_str());
+    if (power_requested && !page_parse_power(webServer.arg("tx_power").c_str(), &requested_power)) {
+        send_settings_error(PageError::Power);
+        return;
+    }
 
     bool need_restart = true;
     CoreConfig old_core_config = core_config;
@@ -980,15 +995,12 @@ void handle_save_config() {
     }
 
 
-    if (webServer.hasArg("tx_power")) {
-        float power = webServer.arg("tx_power").toFloat();
-        if (power >= 0.0 && power <= 20.0) {
-            settings.default_txpower = power;
-            tx_power_pending = settings.default_txpower;
-            tx_power_change_pending = true;
-            if (tx_task_handle != NULL) {
-                xTaskNotifyGive(tx_task_handle);
-            }
+    if (power_requested) {
+        settings.default_txpower = requested_power;
+        tx_power_pending = settings.default_txpower;
+        tx_power_change_pending = true;
+        if (tx_task_handle != NULL) {
+            xTaskNotifyGive(tx_task_handle);
         }
     }
 
@@ -1110,22 +1122,22 @@ void handle_flex_config() {
             "<div class='form-section' style='margin: 0; border: 2px solid var(--theme-border); border-radius: 8px; padding: 20px; background-color: var(--theme-card);'>"
             "<h4 style='margin-top: 0; color: var(--theme-text); display: flex; align-items: center; gap: 8px; font-size: 1.1em;'>📡 Frequency</h4>"
             "<label for='default_frequency' style='display: block; margin-bottom: 8px; font-weight: 500; color: var(--theme-text);'>Default Frequency (MHz):</label>"
-            "<input type='number' id='default_frequency' name='default_frequency' step='0.0001' value='" + String(settings.default_frequency, 4) + "' min='400' max='1000' style='width:100%;padding:12px 16px;border:2px solid var(--theme-border);border-radius:8px;font-size:16px;box-sizing:border-box;background-color:var(--theme-input);color:var(--theme-text);transition:all 0.3s ease;'>"
-            "<small style='color: var(--theme-secondary); display: block; margin-top: 5px;'>Range: 400.0000 - 1000.0000 MHz</small>"
+            "<input type='number' id='default_frequency' name='default_frequency' step='0.0001' value='" + String(settings.default_frequency, 4) + "' min='" + String((int)BOARD_RF_BANDS[0].min_mhz) + "' max='" + String((int)BOARD_RF_BANDS[1].max_mhz) + "' style='width:100%;padding:12px 16px;border:2px solid var(--theme-border);border-radius:8px;font-size:16px;box-sizing:border-box;background-color:var(--theme-input);color:var(--theme-text);transition:all 0.3s ease;'>"
+            "<small style='color: var(--theme-secondary); display: block; margin-top: 5px;'>Range: 400-525 or 862-1000 MHz</small>"
             "</div>"
 
             "<div class='form-section' style='margin: 0; border: 2px solid var(--theme-border); border-radius: 8px; padding: 20px; background-color: var(--theme-card);'>"
             "<h4 style='margin-top: 0; color: var(--theme-text); display: flex; align-items: center; gap: 8px; font-size: 1.1em;'>⚡ TX Power</h4>"
             "<label for='tx_power' style='display: block; margin-bottom: 8px; font-weight: 500; color: var(--theme-text);'>Default TX Power (dBm):</label>"
-            "<input type='number' id='tx_power' name='tx_power' value='" + String((int)settings.default_txpower) + "' min='2' max='20' style='width:100%;padding:12px 16px;border:2px solid var(--theme-border);border-radius:8px;font-size:16px;box-sizing:border-box;background-color:var(--theme-input);color:var(--theme-text);transition:all 0.3s ease;'>"
-            "<small style='color: var(--theme-secondary); display: block; margin-top: 5px;'>Range: 2 - 20 dBm (hardware minimum)</small>"
+            "<input type='number' id='tx_power' name='tx_power' value='" + String((int)settings.default_txpower) + "' min='" + String(BOARD_TX_POWER_MIN_DBM) + "' max='" + String(BOARD_TX_POWER_HIGH_DBM) + "' step='1' style='width:100%;padding:12px 16px;border:2px solid var(--theme-border);border-radius:8px;font-size:16px;box-sizing:border-box;background-color:var(--theme-input);color:var(--theme-text);transition:all 0.3s ease;'>"
+            "<small style='color: var(--theme-secondary); display: block; margin-top: 5px;'>Range: 2-17 or 20 dBm</small>"
             "</div>"
 
             "<div class='form-section' style='margin: 0; border: 2px solid var(--theme-border); border-radius: 8px; padding: 20px; background-color: var(--theme-card);'>"
             "<h4 style='margin-top: 0; color: var(--theme-text); display: flex; align-items: center; gap: 8px; font-size: 1.1em;'>🎯 Capcode</h4>"
             "<label for='default_capcode' style='display: block; margin-bottom: 8px; font-weight: 500; color: var(--theme-text);'>Default Capcode:</label>"
-            "<input type='number' id='default_capcode' name='default_capcode' value='" + String(settings.default_capcode) + "' min='1' max='4291000000' style='width:100%;padding:12px 16px;border:2px solid var(--theme-border);border-radius:8px;font-size:16px;box-sizing:border-box;background-color:var(--theme-input);color:var(--theme-text);transition:all 0.3s ease;'>"
-            "<small style='color: var(--theme-secondary); display: block; margin-top: 5px;'>Valid ranges:<br>1-1933312, 1998849-2031614, 2101249-4291000000</small>"
+            "<input type='number' id='default_capcode' name='default_capcode' value='" + String(settings.default_capcode) + "' min='1' max='" + String(PAGE_CAPCODE_LONG_MAX) + "' style='width:100%;padding:12px 16px;border:2px solid var(--theme-border);border-radius:8px;font-size:16px;box-sizing:border-box;background-color:var(--theme-input);color:var(--theme-text);transition:all 0.3s ease;'>"
+            "<small style='color: var(--theme-secondary); display: block; margin-top: 5px;'>Valid ranges:<br>1-1933312, 2101249-4297068542</small>"
             "</div>"
 
             "<div class='form-section' style='margin: 0; border: 2px solid var(--theme-border); border-radius: 8px; padding: 20px; background-color: var(--theme-card);'>"
@@ -1194,8 +1206,8 @@ void handle_flex_config() {
             "function validateFlexPower() {"
             "  var p = document.getElementById('tx_power');"
             "  if (!p) return;"
-            "  var val = parseInt(p.value);"
-            "  if (val < 0 || val > 20) {"
+            "  var val = Number(p.value);"
+            "  if (" + power_invalid_js("val") + ") {"
             "    p.style.borderColor = '#e74c3c';"
             "    p.style.backgroundColor = '#fdf2f2';"
             "  } else {"
@@ -1334,23 +1346,20 @@ void handle_save_flex() {
     CoreConfig old_core_config = core_config;
     DeviceSettings old_settings = settings;
 
-    if (webServer.hasArg("default_frequency")) {
-        float frequency = webServer.arg("default_frequency").toFloat();
-        if (frequency >= 400.0 && frequency <= 1000.0) {
-            settings.default_frequency = frequency;
-        }
+    String frequency_arg = webServer.arg("default_frequency");
+    String power_arg = webServer.arg("tx_power");
+    String capcode_arg = webServer.arg("default_capcode");
+    PageInput input = {capcode_arg.c_str(), frequency_arg.c_str(), power_arg.c_str()};
+    PageParams resolved;
+    PageError page_error = page_params_resolve(input, page_params_defaults(), &resolved);
+    if (page_error != PageError::None) {
+        send_settings_error(page_error);
+        return;
     }
 
-    if (webServer.hasArg("tx_power")) {
-        int power = webServer.arg("tx_power").toInt();
-        if (power >= 2 && power <= 20) {
-            settings.default_txpower = (int8_t)power;
-        }
-    }
-
-    if (webServer.hasArg("default_capcode")) {
-        settings.default_capcode = strtoull(webServer.arg("default_capcode").c_str(), NULL, 10);
-    }
+    settings.default_frequency = resolved.frequency_mhz;
+    settings.default_txpower = resolved.power_dbm;
+    settings.default_capcode = resolved.capcode;
 
     if (webServer.hasArg("frequency_correction_ppm")) {
         float ppm = webServer.arg("frequency_correction_ppm").toFloat();
@@ -1909,8 +1918,8 @@ void handle_imap_config() {
                 "<div style='margin-bottom: 16px;'>"
                 "<h4 style='color: var(--theme-accent); margin: 0 0 10px 0; font-size: 0.95em;'>📻 FLEX Settings</h4>"
                 "<div style='display: grid; grid-template-columns: 100px 120px 80px; justify-content: space-between; align-items: end;'>"
-                "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Capcode:</label><input type='number' id='edit_capcode_" + String(i) + "' min='1' max='4291000000' value='" + String(account.capcode) + "' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'></div>"
-                "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Frequency (MHz):</label><input type='number' id='edit_frequency_" + String(i) + "' step='0.0001' min='400' max='1000' value='" + String(account.frequency, 4) + "' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'></div>"
+                "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Capcode:</label><input type='number' id='edit_capcode_" + String(i) + "' min='1' max='" + String(PAGE_CAPCODE_LONG_MAX) + "' value='" + String(account.capcode) + "' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'></div>"
+                "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Frequency (MHz):</label><input type='number' id='edit_frequency_" + String(i) + "' step='0.0001' min='" + String((int)BOARD_RF_BANDS[0].min_mhz) + "' max='" + String((int)BOARD_RF_BANDS[1].max_mhz) + "' value='" + String(account.frequency, 4) + "' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'></div>"
                 "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Mail Drop:</label><select id='edit_mail_drop_" + String(i) + "' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'><option value='0'" + String(!account.mail_drop ? " selected" : "") + ">No</option><option value='1'" + String(account.mail_drop ? " selected" : "") + ">Yes</option></select></div>"
                 "</div>"
                 "</div>"
@@ -1957,8 +1966,8 @@ void handle_imap_config() {
                 "<div style='margin-bottom: 16px;'>"
                 "<h4 style='color: var(--theme-accent); margin: 0 0 10px 0; font-size: 0.95em;'>📻 FLEX Settings</h4>"
                 "<div style='display: grid; grid-template-columns: 100px 120px 80px; justify-content: space-between; align-items: end;'>"
-                "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Capcode:</label><input type='number' id='add_capcode' value='" + String(settings.default_capcode) + "' min='1' max='4291000000' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'></div>"
-                "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Frequency (MHz):</label><input type='number' id='add_frequency' value='" + String(settings.default_frequency, 4) + "' step='0.0001' min='400' max='1000' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'></div>"
+                "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Capcode:</label><input type='number' id='add_capcode' value='" + String(settings.default_capcode) + "' min='1' max='" + String(PAGE_CAPCODE_LONG_MAX) + "' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'></div>"
+                "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Frequency (MHz):</label><input type='number' id='add_frequency' value='" + String(settings.default_frequency, 4) + "' step='0.0001' min='" + String((int)BOARD_RF_BANDS[0].min_mhz) + "' max='" + String((int)BOARD_RF_BANDS[1].max_mhz) + "' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'></div>"
                 "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Mail Drop:</label><select id='add_mail_drop' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'><option value='0'>No</option><option value='1' selected>Yes</option></select></div>"
                 "</div>"
                 "</div>"

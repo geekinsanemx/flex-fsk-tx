@@ -11,6 +11,7 @@
 #include "../network/wifi.h"
 #include "../protocol/flex_protocol.h"
 #include "../protocol/transmission.h"
+#include "../protocol/page_arduino.h"
 #include <WiFi.h>
 #include <ArduinoJson.h>
 
@@ -44,34 +45,32 @@ void handle_api_message() {
         return;
     }
 
-    uint64_t capcode = settings.default_capcode;
-    if (doc["capcode"].is<uint64_t>()) {
-        capcode = doc["capcode"];
-    } else if (doc["capcode"].is<String>()) {
-        capcode = strtoull(doc["capcode"].as<String>().c_str(), nullptr, 10);
+    char capcode_buffer[24];
+    char frequency_buffer[24];
+    char power_buffer[24];
+    PageInput input;
+    input.capcode = page_json_field(doc["capcode"], capcode_buffer, sizeof(capcode_buffer));
+    input.frequency = page_json_field(doc["frequency"], frequency_buffer, sizeof(frequency_buffer));
+    input.power = page_json_field(doc["power"], power_buffer, sizeof(power_buffer));
+    if (page_is_blank(input.power)) {
+        input.power = page_json_field(doc["tx_power"], power_buffer, sizeof(power_buffer));
     }
 
-    float frequency = settings.default_frequency;
-    if (doc["frequency"].is<float>()) {
-        frequency = doc["frequency"];
-    } else if (doc["frequency"].is<double>()) {
-        frequency = (float)doc["frequency"].as<double>();
-    } else if (doc["frequency"].is<String>()) {
-        frequency = atof(doc["frequency"].as<String>().c_str());
+    PageParams resolved;
+    PageError page_error = page_params_resolve(input, page_params_defaults(), &resolved);
+    if (page_error != PageError::None) {
+        JsonDocument error_doc;
+        error_doc["error"] = page_error_message(page_error);
+        String error_body;
+        serializeJson(error_doc, error_body);
+        webServer.send(400, "application/json", error_body);
+        return;
     }
 
+    uint64_t capcode = resolved.capcode;
+    float frequency = resolved.frequency_mhz;
+    int power = (int)resolved.power_dbm;
     String message = doc["message"].as<String>();
-
-    int power = settings.default_txpower;
-    if (doc["power"].is<int>()) {
-        power = doc["power"];
-    } else if (doc["power"].is<String>()) {
-        power = atoi(doc["power"].as<String>().c_str());
-    } else if (doc["tx_power"].is<int>()) {
-        power = doc["tx_power"];
-    } else if (doc["tx_power"].is<String>()) {
-        power = atoi(doc["tx_power"].as<String>().c_str());
-    }
 
     bool mail_drop = false;
     if (doc["mail_drop"].is<bool>()) {
@@ -80,20 +79,6 @@ void handle_api_message() {
         String mail_drop_str = doc["mail_drop"].as<String>();
         mail_drop_str.toLowerCase();
         mail_drop = (mail_drop_str == "true" || mail_drop_str == "1");
-    }
-
-    if (frequency > 1000.0) {
-        frequency = frequency / 1000000.0;
-    }
-
-    if (frequency < 400.0 || frequency > 1000.0) {
-        webServer.send(400, "application/json", "{\"error\":\"Frequency must be between 400.0-1000.0 MHz or 400000000-1000000000 Hz\"}");
-        return;
-    }
-
-    if (power < 0 || power > 20) {
-        webServer.send(400, "application/json", "{\"error\":\"TX Power must be between 0 and 20 dBm\"}");
-        return;
     }
 
     if (message.length() == 0) {

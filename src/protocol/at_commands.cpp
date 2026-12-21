@@ -13,6 +13,7 @@
 #include "../core/tx_lock.h"
 #include "../protocol/flex_protocol.h"
 #include "../protocol/transmission.h"
+#include "../protocol/page.h"
 #include "../network/wifi.h"
 #include "../network/network.h"
 #include "../services/mqtt.h"
@@ -34,23 +35,6 @@ static char flex_message_buffer[MAX_FLEX_MESSAGE_LENGTH + 1] = {0};
 static int flex_message_pos = 0;
 static unsigned long flex_message_timeout = 0;
 static bool flex_mail_drop = false;
-
-static int str2uint64(uint64_t *out, const char *s) {
-    if (!s || s[0] == '\0') return -1;
-
-    uint64_t result = 0;
-    const char *p = s;
-
-    while (*p) {
-        if (*p < '0' || *p > '9') return -1;
-        if (result > (UINT64_MAX - (*p - '0')) / 10) return -1;
-        result = result * 10 + (*p - '0');
-        p++;
-    }
-
-    *out = result;
-    return 0;
-}
 
 // =============================================================================
 // RESPONSE HELPERS
@@ -187,8 +171,8 @@ bool at_parse_command(char* cmd_buffer) {
         if (query_pos != NULL) {
             at_send_response_float("FREQ", current_tx_frequency, 4);
         } else if (equals_pos != NULL) {
-            float freq = atof(equals_pos + 1);
-            if (freq < 400.0 || freq > 1000.0) {
+            float freq = 0.0f;
+            if (!page_parse_frequency(equals_pos + 1, &freq)) {
                 at_send_error();
                 return true;
             }
@@ -233,8 +217,8 @@ bool at_parse_command(char* cmd_buffer) {
         if (query_pos != NULL) {
             at_send_response_int("POWER", (int)tx_power);
         } else if (equals_pos != NULL) {
-            int power = atoi(equals_pos + 1);
-            if (power < -9 || power > 20) {
+            int8_t power = 0;
+            if (!page_parse_power(equals_pos + 1, &power)) {
                 at_send_error();
                 return true;
             }
@@ -287,7 +271,7 @@ bool at_parse_command(char* cmd_buffer) {
     else if (strcmp(cmd_name, "MSG") == 0) {
         if (equals_pos != NULL) {
             uint64_t capcode;
-            if (str2uint64(&capcode, equals_pos + 1) < 0) {
+            if (!page_parse_capcode(equals_pos + 1, &capcode)) {
                 at_send_error();
                 return true;
             }
@@ -569,8 +553,8 @@ bool at_parse_command(char* cmd_buffer) {
                 param_name.toUpperCase();
 
                 if (param_name == "CAPCODE") {
-                    uint64_t capcode = strtoull(value_str.c_str(), NULL, 10);
-                    if (capcode > 0) {
+                    uint64_t capcode = 0;
+                    if (page_parse_capcode(value_str.c_str(), &capcode)) {
                         settings.default_capcode = capcode;
                         save_runtime_settings();
                         at_send_ok();
@@ -579,8 +563,8 @@ bool at_parse_command(char* cmd_buffer) {
                     }
                 }
                 else if (param_name == "FREQUENCY") {
-                    float freq = atof(value_str.c_str());
-                    if (freq >= 400.0 && freq <= 1000.0) {
+                    float freq = 0.0f;
+                    if (page_parse_frequency(value_str.c_str(), &freq)) {
                         settings.default_frequency = freq;
                         save_runtime_settings();
                         at_send_ok();
@@ -589,8 +573,8 @@ bool at_parse_command(char* cmd_buffer) {
                     }
                 }
                 else if (param_name == "POWER") {
-                    float power = atof(value_str.c_str());
-                    if (power >= 0.0 && power <= 20.0) {
+                    int8_t power = 0;
+                    if (page_parse_power(value_str.c_str(), &power)) {
                         settings.default_txpower = power;
                         save_runtime_settings();
                         at_send_ok();

@@ -99,15 +99,15 @@ Transmits a FLEX paging message with specified parameters. Requires HTTP Basic A
 | Attribute | Type | Required | Range/Format | Description |
 |-----------|------|----------|--------------|-------------|
 | `message` | string | ✅ | 1-248 characters (auto-truncated if longer) | Message text (ASCII printable chars) |
-| `capcode` | integer | ❌ | any value (not range-checked by this endpoint) | Target FLEX capcode. Falls back to the device's default capcode (FLEX tab settings) if omitted |
-| `frequency` | number | ❌ | 400.0 - 1000.0 | Transmission frequency in MHz. Falls back to the device's default frequency if omitted |
-| `power` | integer | ❌ | 0 - 20 | Transmit power in dBm. Falls back to the device's default power if omitted |
-| `tx_power` | integer | ❌ | 0 - 20 | Alternate field name accepted for `power` (checked only if `power` is absent) |
+| `capcode` | integer or decimal string | ❌ | 1-1933312 or 2101249-4297068542 | Target FLEX capcode. Falls back to the device's default capcode (FLEX tab settings) if omitted or blank |
+| `frequency` | number or decimal string | ❌ | 400-525 or 862-1000 MHz | Transmission frequency. A value above 1000 is read as Hz. Falls back to the device's default frequency if omitted or blank |
+| `power` | integer or decimal string | ❌ | 2-17 or 20 dBm | Transmit power, whole dBm. Falls back to the device's default power if omitted or blank |
+| `tx_power` | integer or decimal string | ❌ | 2-17 or 20 dBm | Alternate field name accepted for `power` (used only if `power` is absent or blank) |
 | `mail_drop` | boolean | ❌ | true/false | Mail drop flag (default: false) |
 
-**Note**: unlike the web UI's own `/send` endpoint, `/api` does **not** validate the capcode against
-FLEX's addressable ranges — any integer value is accepted and queued as-is. If you need range
-validation, do it client-side, or see the `/send` endpoint below.
+**Validation**: `/api` applies the same rules as MQTT, Grafana, the web form and the AT commands.
+Numbers must be plain decimals (no hexadecimal or exponent). A field that is present but invalid
+returns HTTP 400 with the reason and nothing is queued.
 
 #### Frequency Format Support
 
@@ -162,7 +162,7 @@ mention truncation, e.g. `"Message truncated to 248 chars and queued for immedia
 **Error Response** (HTTP 400/401/405/503) — flat shape:
 ```json
 {
-  "error": "Frequency must be between 400.0-1000.0 MHz or 400000000-1000000000 Hz"
+  "error": "Invalid frequency. Valid: 400-525 or 862-1000 MHz (values above 1000 are read as Hz)"
 }
 ```
 
@@ -341,25 +341,14 @@ Returns `{"success":true,"message":"Network deleted"}` (HTTP 200), or
 
 This is the web interface's own send path (used by the `/` page's message form), separate from
 `/api`. It requires HTTP Basic Auth and a same-origin `Origin` header (browser route), is
-form-encoded (not JSON), and unlike `/api` it **does** validate the capcode range.
+form-encoded (not JSON). It applies the same validation as `/api`.
 
 Required form fields: `frequency`, `power`, `capcode`, `message`. Optional: `mail_drop` (presence
 of the field, any value, counts as true).
 
-**Capcode validation**: `validate_flex_capcode()` (`flex_protocol.cpp`) accepts
-`1-1933312, 2101249-4297068542` and rejects everything else with HTTP 400
-`{"success":false,"message":"..."}`.
-
-**Known bug in the rejection message**: the error text in `/send` (and in three ChatGPT capcode
-fields) still prints `"Valid ranges: 1-1933312, 1998849-2031614, 2101249-4291000000"`. Two
-parts of that text are wrong:
-- The upper bound is stale. The real ceiling is `4297068542`, so a capcode like `4295000000` is
-  valid and transmits.
-- The `1998849-2031614` window is listed but is not valid. The validator rejects it because the
-  FLEX encoder cannot encode it.
-
-**`/api` and invalid capcodes**: `/api` itself does not validate the capcode. The queue rejects
-an invalid one, and `/api` reports that as `503` `"Queue is full. Please try again later."`.
+**Validation**: capcode 1-1933312 or 2101249-4297068542, frequency 400-525 or 862-1000 MHz (a value
+above 1000 is read as Hz) and power 2-17 or 20 dBm. An invalid value returns HTTP 400
+`{"success":false,"message":"<reason>"}` and nothing is queued.
 
 **Response codes**: **200** if the device was idle (immediate transmission) or **202** if queued
 behind other messages — a real 200/202 split, unlike `/api`. Response shape is
@@ -602,12 +591,8 @@ class FlexAPI:
     def send_message(self, capcode=None, message="", frequency=None, power=None, mail_drop=False):
         """Send FLEX message. capcode/frequency/power are optional — omit to use device defaults."""
 
-        if frequency is not None and not (400.0 <= frequency <= 1000.0):
-            raise ValueError("Frequency must be between 400.0 and 1000.0 MHz")
-        if power is not None and not (0 <= power <= 20):
-            raise ValueError("Power must be between 0 and 20 dBm")
-        # Note: /api does not validate the capcode range at all.
-        # Note: Messages longer than 248 characters are auto-truncated by firmware
+        # The device validates capcode, frequency and power and answers HTTP 400 with the reason.
+        # Messages longer than 248 characters are auto-truncated by the firmware.
 
         payload = {"message": message, "mail_drop": mail_drop}
         if capcode is not None:
@@ -983,7 +968,7 @@ nmap -sn 192.168.1.0/24 | grep -B2 "TTGO\|ESP32\|Heltec"
 **Parameter Validation Error (400)**:
 ```json
 {
-  "error": "Frequency must be between 400.0-1000.0 MHz or 400000000-1000000000 Hz"
+  "error": "Invalid frequency. Valid: 400-525 or 862-1000 MHz (values above 1000 are read as Hz)"
 }
 ```
 
@@ -1018,7 +1003,7 @@ those responses.
 
 1. **Connection Issues**: Test connectivity with `ping` and verify port accessibility
 2. **Authentication Issues**: Verify credentials on the web interface's `/api_config` page (there is no AT command to read them back)
-3. **Parameter Validation**: `/api` only validates frequency (400-1000 MHz) and power (0-20 dBm) — capcode is accepted unchecked. Message length is auto-truncated at 248 characters
+3. **Parameter Validation**: `/api` validates capcode (1-1933312 or 2101249-4297068542), frequency (400-525 or 862-1000 MHz) and power (2-17 or 20 dBm). Message length is auto-truncated at 248 characters
 4. **Grafana Issues**: Verify Grafana is enabled via the web interface, or check `AT+DEVICE?`'s `+DEVICE_GRAFANA` line. Confirm the webhook body is a bare array, not `{"alerts": [...]}`
 5. **Queue Issues**: Maximum 25 messages can be queued - wait for transmission to complete or reduce alert frequency
 

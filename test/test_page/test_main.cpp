@@ -127,6 +127,82 @@ static void test_invalid_default_rejected_when_field_absent() {
     TEST_ASSERT_EQUAL(PageError::None, page_params_resolve(explicit_ok, bad_power, &out));
 }
 
+static void test_grammar_rejects_non_decimal() {
+    const char* frequencies[] = {"0x190", "\v433", "\f433", "inf", "nan", "433.92abc", ".", "+", "1e3", "9.319375e8", "--5"};
+    for (const char* c : frequencies) {
+        float value = 0.0f;
+        TEST_ASSERT_FALSE_MESSAGE(page_parse_frequency(c, &value), c);
+    }
+    const char* powers[] = {"0x14", "\v10", "1e1", "+10", "10abc"};
+    for (const char* c : powers) {
+        int8_t value = 0;
+        TEST_ASSERT_FALSE_MESSAGE(page_parse_power(c, &value), c);
+    }
+}
+
+static void test_grammar_accepts_plain_decimal() {
+    float frequency = 0.0f;
+    TEST_ASSERT_TRUE(page_parse_frequency("433.", &frequency));
+    TEST_ASSERT_EQUAL_FLOAT(433.0f, frequency);
+    TEST_ASSERT_TRUE(page_parse_frequency("0931.9375", &frequency));
+    TEST_ASSERT_EQUAL_FLOAT(931.9375f, frequency);
+    int8_t power = 0;
+    TEST_ASSERT_TRUE(page_parse_power("010", &power));
+    TEST_ASSERT_EQUAL_INT8(10, power);
+    TEST_ASSERT_FALSE(page_parse_frequency("-433", &frequency));
+}
+
+static void test_single_field_parsers_match_resolve() {
+    const char* frequencies[] = {"400", "525", "862", "1000", "931937500", "433000000", "600", "abc", " 931.9375 "};
+    for (const char* c : frequencies) {
+        PageParams out;
+        float value = 0.0f;
+        bool single = page_parse_frequency(c, &value);
+        bool resolved = resolve(nullptr, c, nullptr, &out) == PageError::None;
+        TEST_ASSERT_EQUAL_MESSAGE(resolved, single, c);
+        if (single) {
+            TEST_ASSERT_EQUAL_FLOAT_MESSAGE(out.frequency_mhz, value, c);
+        }
+    }
+    const char* capcodes[] = {"1", "1933312", "2101249", "4297068542", "0", "1998849", " 1111111 ", "abc"};
+    for (const char* c : capcodes) {
+        PageParams out;
+        uint64_t value = 0;
+        bool single = page_parse_capcode(c, &value);
+        TEST_ASSERT_EQUAL_MESSAGE(resolve(c, nullptr, nullptr, &out) == PageError::None, single, c);
+    }
+    const char* powers[] = {"2", "17", "20", "18", "1", "10.0", "10.5"};
+    for (const char* c : powers) {
+        PageParams out;
+        int8_t value = 0;
+        bool single = page_parse_power(c, &value);
+        TEST_ASSERT_EQUAL_MESSAGE(resolve(nullptr, nullptr, c, &out) == PageError::None, single, c);
+    }
+}
+
+static void test_json_adapter_fixed_notation_contract() {
+    float frequency = 0.0f;
+    TEST_ASSERT_TRUE(page_parse_frequency("931937500.000000", &frequency));
+    TEST_ASSERT_EQUAL_FLOAT(931.9375f, frequency);
+    TEST_ASSERT_TRUE(page_parse_frequency("931.937500", &frequency));
+    TEST_ASSERT_EQUAL_FLOAT(931.9375f, frequency);
+    int8_t power = 0;
+    TEST_ASSERT_TRUE(page_parse_power("10.000000", &power));
+    TEST_ASSERT_EQUAL_INT8(10, power);
+    uint64_t capcode = 0;
+    TEST_ASSERT_FALSE(page_parse_capcode("1234567.000000", &capcode));
+    TEST_ASSERT_TRUE(page_parse_capcode("4297068542", &capcode));
+    TEST_ASSERT_EQUAL_UINT64(4297068542ULL, capcode);
+    TEST_ASSERT_FALSE(page_parse_frequency("1000000000000000019884624838656.000000", &frequency));
+}
+
+static void test_blank_single_field_is_not_parsed() {
+    float frequency = 0.0f;
+    TEST_ASSERT_FALSE(page_parse_frequency("", &frequency));
+    TEST_ASSERT_FALSE(page_parse_frequency("   ", &frequency));
+    TEST_ASSERT_FALSE(page_parse_frequency(nullptr, &frequency));
+}
+
 static void test_predicates() {
     TEST_ASSERT_TRUE(page_power_valid(20.0f));
     TEST_ASSERT_FALSE(page_power_valid(18.0f));
@@ -159,6 +235,11 @@ int main() {
     RUN_TEST(test_surrounding_whitespace_is_trimmed);
     RUN_TEST(test_oversized_field_rejected);
     RUN_TEST(test_invalid_default_rejected_when_field_absent);
+    RUN_TEST(test_grammar_rejects_non_decimal);
+    RUN_TEST(test_grammar_accepts_plain_decimal);
+    RUN_TEST(test_single_field_parsers_match_resolve);
+    RUN_TEST(test_json_adapter_fixed_notation_contract);
+    RUN_TEST(test_blank_single_field_is_not_parsed);
     RUN_TEST(test_predicates);
     RUN_TEST(test_error_messages);
     return UNITY_END();

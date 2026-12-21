@@ -22,7 +22,14 @@ struct PageInput {
     const char* power;
 };
 
+constexpr uint64_t PAGE_CAPCODE_SHORT_MAX = 1933312ULL;
+constexpr uint64_t PAGE_CAPCODE_LONG_MIN = 2101249ULL;
+constexpr uint64_t PAGE_CAPCODE_LONG_MAX = 4297068542ULL;
+
 bool page_is_blank(const char* value);
+bool page_parse_capcode(const char* value, uint64_t* out);
+bool page_parse_frequency(const char* value, float* out);
+bool page_parse_power(const char* value, int8_t* out);
 bool page_capcode_valid(uint64_t capcode);
 bool page_frequency_valid(double frequency_mhz);
 bool page_power_valid(double power_dbm);

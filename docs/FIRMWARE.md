@@ -12,8 +12,8 @@ compile-time feature flags (below) are the only build-time choices.
 
 | Device | MCU | Radio | Display | Serial Port (Linux) | Power | Message Length |
 |--------|-----|-------|---------|----------------------|-------|-----------------|
-| **TTGO LoRa32-OLED** | ESP32 (240MHz dual-core) | SX1276 (137-1020 MHz) | 0.96" OLED (128x64) | `/dev/ttyACM0` | -9 to 20 dBm | Up to 248 characters |
-| **Heltec WiFi LoRa 32 V2** | ESP32 (240MHz dual-core) | SX1276 (137-1020 MHz) | 0.96" OLED (128x64) | `/dev/ttyUSB0` | -9 to 20 dBm | Up to 248 characters |
+| **TTGO LoRa32-OLED** | ESP32 (240MHz dual-core) | SX1276 (137-1020 MHz) | 0.96" OLED (128x64) | `/dev/ttyACM0` | 2-17 or 20 dBm | Up to 248 characters |
+| **Heltec WiFi LoRa 32 V2** | ESP32 (240MHz dual-core) | SX1276 (137-1020 MHz) | 0.96" OLED (128x64) | `/dev/ttyUSB0` | 2-17 or 20 dBm | Up to 248 characters |
 
 **Default transmit frequency**: 931.9375 MHz (`TX_FREQ_DEFAULT` in `config.h`, same default
 on both boards).
