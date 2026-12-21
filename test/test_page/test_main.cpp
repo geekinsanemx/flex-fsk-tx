@@ -180,7 +180,7 @@ static void test_single_field_parsers_match_resolve() {
     }
 }
 
-static void test_json_adapter_fixed_notation_contract() {
+static void test_fixed_notation_strings_accepted() {
     float frequency = 0.0f;
     TEST_ASSERT_TRUE(page_parse_frequency("931937500.000000", &frequency));
     TEST_ASSERT_EQUAL_FLOAT(931.9375f, frequency);
@@ -238,7 +238,7 @@ int main() {
     RUN_TEST(test_grammar_rejects_non_decimal);
     RUN_TEST(test_grammar_accepts_plain_decimal);
     RUN_TEST(test_single_field_parsers_match_resolve);
-    RUN_TEST(test_json_adapter_fixed_notation_contract);
+    RUN_TEST(test_fixed_notation_strings_accepted);
     RUN_TEST(test_blank_single_field_is_not_parsed);
     RUN_TEST(test_predicates);
     RUN_TEST(test_error_messages);

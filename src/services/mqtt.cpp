@@ -43,7 +43,6 @@ const uint8_t MQTT_MAX_REBOOTS = 5;
 
 static unsigned long mqtt_initialized_time = 0;
 static bool mqtt_failure_notification_sent = false;
-static String current_message_id = "";
 static device_state_t mqtt_previous_state = STATE_IDLE;
 static bool mqtt_state_active = false;
 #ifdef ENABLE_GSM
@@ -67,10 +66,6 @@ static inline void restore_mqtt_state() {
         change_device_state(mqtt_previous_state);
         mqtt_state_active = false;
     }
-}
-
-static void reject_delivery(const String& id, DeliveryState state, DeliveryReason reason) {
-    delivery_ack(id.c_str(), state, reason);
 }
 
 static String extract_raw_id(const char* message) {
@@ -112,7 +107,7 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     if (error) {
         logMessagef("MQTT: JSON parse error: %s", error.c_str());
         logMessagef("MQTT: Problematic JSON: %.120s", message);
-        reject_delivery(extract_raw_id(message), DeliveryState::Rejected, DeliveryReason::InvalidJson);
+        delivery_ack(extract_raw_id(message).c_str(), DeliveryState::Rejected, DeliveryReason::InvalidJson);
         return;
     }
 
@@ -131,10 +126,10 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
 
     uint32_t now = 0;
     bool time_valid = delivery_time_valid(&now);
-    InboundVerdict verdict = classify_inbound(ts_ok, timestamp, now, time_valid);
-    if (!verdict.accept) {
-        logMessagef("MQTT: Message not accepted - %s", delivery_reason_text(verdict.reason));
-        reject_delivery(id, verdict.state, verdict.reason);
+    DeliveryReason inbound_reason = classify_inbound(ts_ok, timestamp, now, time_valid);
+    if (inbound_reason != DeliveryReason::None) {
+        logMessagef("MQTT: Message not accepted - %s", delivery_reason_text(inbound_reason));
+        delivery_ack(id.c_str(), DeliveryState::Rejected, inbound_reason);
         return;
     }
 
@@ -162,7 +157,7 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
                     page_is_blank(input.frequency) ? "default" : input.frequency,
                     page_is_blank(input.power) ? "default" : input.power);
         mqtt_publish_status(String("Message rejected: ") + reason);
-        reject_delivery(id, DeliveryState::Rejected, delivery_reason_from_page_error(page_error));
+        delivery_ack(id.c_str(), DeliveryState::Rejected, delivery_reason_from_page_error(page_error));
         return;
     }
 
@@ -172,7 +167,7 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
 
     if (msg.length() == 0) {
         logMessage("MQTT: Message rejected - missing mandatory 'message' field");
-        reject_delivery(id, DeliveryState::Rejected, DeliveryReason::MissingMessage);
+        delivery_ack(id.c_str(), DeliveryState::Rejected, DeliveryReason::MissingMessage);
         return;
     }
 
@@ -191,8 +186,6 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     }
 
     paging_message = truncate_message_with_ellipsis(paging_message);
-
-    current_message_id = id;
 
     JsonDocument debugDoc;
     debugDoc["type"] = type;
@@ -241,10 +234,7 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
                  id.length() ? id.c_str() : "none", from.c_str());
         logMessage(log_msg);
         mqtt_publish_status("Queue full - message rejected");
-        if (tracked) {
-            delivery_ack(id.c_str(), DeliveryState::Failed, DeliveryReason::QueueFull);
-        }
-        current_message_id = "";
+        delivery_ack(id.c_str(), DeliveryState::Failed, DeliveryReason::QueueFull);
     }
 }
 

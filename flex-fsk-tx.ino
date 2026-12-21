@@ -204,7 +204,6 @@ void setup() {
     }
 
     // Initialize Core 0 transmission task
-    delivery_init();
     init_transmission_core();
     service_worker_init();
 

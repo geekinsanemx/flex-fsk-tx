@@ -16,7 +16,6 @@
 #include "../services/mqtt.h"
 #include "../services/imap.h"
 #include "../services/chatgpt.h"
-#include "../protocol/flex_protocol.h"
 #include "../protocol/page_arduino.h"
 #include "../../include/boards/boards.h"
 #include <WiFi.h>
@@ -32,10 +31,8 @@ static bool resolve_prompt_target(const JsonDocument& doc, uint64_t* capcode, fl
     input.frequency = page_json_field(doc["frequency"], frequency_buffer, sizeof(frequency_buffer));
     input.power = nullptr;
 
-    PageParams defaults = page_params_defaults();
-    defaults.power_dbm = BOARD_TX_POWER_MIN_DBM;
     PageParams resolved;
-    PageError page_error = page_params_resolve(input, defaults, &resolved);
+    PageError page_error = page_params_resolve(input, page_params_defaults(), &resolved);
     if (page_error != PageError::None) {
         JsonDocument error_doc;
         error_doc["success"] = false;

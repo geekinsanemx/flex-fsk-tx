@@ -458,8 +458,9 @@ curl -X POST http://192.168.1.100/api \
 
 A field that is present but invalid rejects the whole message. Examples: `600` MHz, `18` dBm, or
 `10.5` dBm. The message is not queued and the device publishes the status
-`Message rejected: <reason>`. Spaces around a value are ignored. Numbers must be plain decimals
-(no hexadecimal or exponent). The same rejection applies when a field is missing and the device
+`Message rejected: <reason>`. Spaces around a value are ignored. String values must be plain
+decimals (no hexadecimal or exponent); JSON numbers are read by their value, and `capcode` must be a
+JSON integer or a decimal string. The same rejection applies when a field is missing and the device
 default it falls back to is outside these ranges.
 
 Optional delivery fields:
@@ -482,9 +483,10 @@ its publish (status) topic:
 | `rejected` | Will not be sent: invalid field, missing message, invalid JSON, expired or invalid `ts`, or the message could not be encoded |
 | `failed` | Not sent this time: queue full or radio error |
 
-The device keeps one ack slot for every message its transmit queue can hold, so a full burst of
-messages does not lose acks. An ack can still be lost if the connection drops while it is published or
-the device restarts before publishing it; the message then stays unconfirmed on the server.
+The device keeps one ack slot for every message its transmit queue can hold. An ack can still be lost
+if the ack buffer is full (for example many rejected messages while the connection is down), if the
+connection drops while it is published, or if the device restarts before publishing it; the message
+then stays unconfirmed on the server.
 
 **Recovery after being offline**: the device connects with a persistent MQTT session (clean session off)
 and subscribes with QoS 1, using its client ID (`MQTT Thing Name`) as the session identity. While a

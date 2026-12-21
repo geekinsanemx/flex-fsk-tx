@@ -301,12 +301,6 @@ static TxOutcome transmit_current_buffer(int total_length) {
     return outcome;
 }
 
-static void finish_delivery(const QueuedMessage* msg, DeliveryState state, DeliveryReason reason) {
-    if (msg->message_id[0] != '\0') {
-        delivery_ack(msg->message_id, state, reason);
-    }
-}
-
 void transmission_task(void* parameter) {
     while (true) {
         core0_last_heartbeat = millis();
@@ -342,7 +336,7 @@ void transmission_task(void* parameter) {
                 if (state != RADIOLIB_ERR_NONE) {
                     logMessagef("TX: setFrequency %.4f MHz failed (status=%d), message dropped (capcode=%llu)",
                                 msg->frequency, state, msg->capcode);
-                    finish_delivery(msg, DeliveryState::Failed, DeliveryReason::RadioConfig);
+                    delivery_ack(msg->message_id, DeliveryState::Failed, DeliveryReason::RadioConfig);
                     queue_remove_message();
                     continue;
                 }
@@ -354,7 +348,7 @@ void transmission_task(void* parameter) {
                 if (state != RADIOLIB_ERR_NONE) {
                     logMessagef("TX: setOutputPower %d dBm failed (status=%d), message dropped (capcode=%llu)",
                                 msg->power, state, msg->capcode);
-                    finish_delivery(msg, DeliveryState::Failed, DeliveryReason::RadioConfig);
+                    delivery_ack(msg->message_id, DeliveryState::Failed, DeliveryReason::RadioConfig);
                     queue_remove_message();
                     continue;
                 }
@@ -363,7 +357,7 @@ void transmission_task(void* parameter) {
 
             if (!flex_encode_and_store(msg->capcode, msg->message, msg->mail_drop)) {
                 logMessagef("TX: encode failed, message dropped (capcode=%llu)", msg->capcode);
-                finish_delivery(msg, delivery_state_for_failure(DeliveryReason::EncodeFailed), DeliveryReason::EncodeFailed);
+                delivery_ack(msg->message_id, DeliveryState::Rejected, DeliveryReason::EncodeFailed);
                 queue_remove_message();
                 continue;
             }
@@ -372,7 +366,7 @@ void transmission_task(void* parameter) {
 
             DeliveryReason reason = DeliveryReason::None;
             DeliveryState state = delivery_state_for_tx(transmit_current_buffer(current_tx_total_length), &reason);
-            finish_delivery(msg, state, reason);
+            delivery_ack(msg->message_id, state, reason);
 
             queue_remove_message();
         }

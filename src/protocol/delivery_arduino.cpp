@@ -10,12 +10,6 @@
 static AckQueue ack_queue;
 static portMUX_TYPE ack_mux = portMUX_INITIALIZER_UNLOCKED;
 
-void delivery_init() {
-    portENTER_CRITICAL(&ack_mux);
-    ack_queue_reset(&ack_queue);
-    portEXIT_CRITICAL(&ack_mux);
-}
-
 void delivery_ack(const char* id, DeliveryState state, DeliveryReason reason) {
     if (!delivery_id_valid(id)) {
         return;

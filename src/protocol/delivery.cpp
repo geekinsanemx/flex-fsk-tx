@@ -20,10 +20,6 @@ bool delivery_id_valid(const char* id) {
     return true;
 }
 
-void ack_queue_reset(AckQueue* queue) {
-    memset(queue, 0, sizeof(*queue));
-}
-
 bool ack_queue_push(AckQueue* queue, const AckEvent& event) {
     if (queue->count >= ACK_QUEUE_SIZE) {
         return false;
@@ -53,22 +49,6 @@ bool ack_queue_empty(const AckQueue* queue) {
     return queue->count == 0;
 }
 
-MessageAge message_age(uint64_t ts, uint32_t now, bool time_valid) {
-    if (ts == 0) {
-        return MessageAge::Absent;
-    }
-    if (!time_valid || now < VALID_EPOCH_MIN) {
-        return MessageAge::NoTime;
-    }
-    if (ts > (uint64_t)now + MESSAGE_TS_FUTURE_SKEW_SECONDS) {
-        return MessageAge::Future;
-    }
-    if ((uint64_t)now > ts && (uint64_t)now - ts > MESSAGE_TTL_SECONDS) {
-        return MessageAge::Expired;
-    }
-    return MessageAge::Fresh;
-}
-
 bool delivery_ts_from_number(double value, uint64_t* ts) {
     if (!isfinite(value) || value < 0.0 || value >= 18446744073709551616.0) {
         return false;
@@ -77,22 +57,20 @@ bool delivery_ts_from_number(double value, uint64_t* ts) {
     return true;
 }
 
-InboundVerdict classify_inbound(bool ts_well_formed, uint64_t ts, uint32_t now, bool time_valid) {
+DeliveryReason classify_inbound(bool ts_well_formed, uint64_t ts, uint32_t now, bool time_valid) {
     if (!ts_well_formed) {
-        return {false, DeliveryState::Rejected, DeliveryReason::InvalidTs};
+        return DeliveryReason::InvalidTs;
     }
-    MessageAge age = message_age(ts, now, time_valid);
-    if (age == MessageAge::Future) {
-        return {false, DeliveryState::Rejected, DeliveryReason::InvalidTs};
+    if (ts == 0 || !time_valid) {
+        return DeliveryReason::None;
     }
-    if (age == MessageAge::Expired) {
-        return {false, DeliveryState::Rejected, DeliveryReason::Expired};
+    if (ts > (uint64_t)now + MESSAGE_TS_FUTURE_SKEW_SECONDS) {
+        return DeliveryReason::InvalidTs;
     }
-    return {true, DeliveryState::Queued, DeliveryReason::None};
-}
-
-DeliveryState delivery_state_for_failure(DeliveryReason reason) {
-    return reason == DeliveryReason::EncodeFailed ? DeliveryState::Rejected : DeliveryState::Failed;
+    if ((uint64_t)now > ts && (uint64_t)now - ts > MESSAGE_TTL_SECONDS) {
+        return DeliveryReason::Expired;
+    }
+    return DeliveryReason::None;
 }
 
 DeliveryState delivery_state_for_tx(TxOutcome outcome, DeliveryReason* reason) {
@@ -116,16 +94,12 @@ DeliveryState delivery_state_for_tx(TxOutcome outcome, DeliveryReason* reason) {
 
 const char* delivery_state_name(DeliveryState state) {
     switch (state) {
-        case DeliveryState::Queued:
-            return "queued";
         case DeliveryState::Transmitted:
             return "transmitted";
         case DeliveryState::Rejected:
             return "rejected";
         case DeliveryState::Failed:
             return "failed";
-        case DeliveryState::None:
-            return "";
     }
     return "";
 }

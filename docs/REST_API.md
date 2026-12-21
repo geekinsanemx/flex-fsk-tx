@@ -106,7 +106,8 @@ Transmits a FLEX paging message with specified parameters. Requires HTTP Basic A
 | `mail_drop` | boolean | ❌ | true/false | Mail drop flag (default: false) |
 
 **Validation**: `/api` applies the same rules as MQTT, Grafana, the web form and the AT commands.
-Numbers must be plain decimals (no hexadecimal or exponent). A field that is present but invalid
+String values must be plain decimals (no hexadecimal or exponent); JSON numbers are read by their value,
+and `capcode` must be a JSON integer or a decimal string. A field that is present but invalid
 returns HTTP 400 with the reason and nothing is queued.
 
 #### Frequency Format Support
@@ -444,8 +445,8 @@ message is marked as read or forwarded. A successful test also clears an account
 
 #### ChatGPT Test Prompt
 
-**Start**: `POST /chatgpt/test_prompt` with JSON `{"prompt","model","capcode","frequency","mail_drop"}`
-(same validation as before). Returns `202 {"success":true,"queued":true}`, `400` for invalid fields,
+**Start**: `POST /chatgpt/test_prompt` with JSON `{"prompt","model","capcode","frequency","mail_drop"}`.
+`capcode` and `frequency` follow the `/api` rules; when omitted or blank the device defaults are used. Returns `202 {"success":true,"queued":true}`, `400` for invalid fields,
 or `409` with `{"success":false,"error":"..."}` when there is no WiFi connection (GSM transport
 active), no API key/model is configured, or a test is already running.
 
