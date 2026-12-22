@@ -369,7 +369,7 @@ WiFi timeout retry attempt: X
 
 1. **Parameter Out of Range**:
    ```bash
-   # Frequency: 400-525 or 862-1000 MHz (a value above 1000 is read as Hz)
+   # Frequency: 400-525 or 862-1000 MHz, up to 4 decimals
    AT+FREQ=600     # ERROR - outside the radio bands
    AT+FREQ=931.9375 # OK - within range
 
@@ -692,12 +692,12 @@ curl -X POST http://DEVICE_IP/api \
 # Missing required fields
 curl -X POST http://DEVICE_IP/api \
   -H "Content-Type: application/json" \
-  -d '{"capcode":1234567}'  # ERROR - missing frequency, power, message
+  -d '{"capcode":"1234567"}'  # ERROR - missing frequency, power, message
 
 # Correct format
 curl -X POST http://DEVICE_IP/api \
   -H "Content-Type: application/json" \
-  -d '{"capcode":1234567,"frequency":929.6625,"power":10,"message":"Test"}'
+  -d '{"capcode":"1234567","frequency":"929.6625","power":"10","message":"Test"}'
 ```
 
 ---

@@ -241,7 +241,7 @@ purely over serial/AT commands, no network dependency.
 # REST API
 curl -X POST http://DEVICE_IP/api -u username:password \
   -H "Content-Type: application/json" \
-  -d '{"capcode":1234567,"message":"Hello World"}'
+  -d '{"capcode":"1234567","message":"Hello World"}'
 ```
 
 New to the project? Start with [docs/QUICKSTART.md](docs/QUICKSTART.md).

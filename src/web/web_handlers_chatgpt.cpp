@@ -23,16 +23,13 @@
 
 #ifdef ENABLE_CHATGPT
 
-static bool resolve_prompt_target(const JsonDocument& doc, uint64_t* capcode, float* frequency) {
-    char capcode_buffer[24];
-    char frequency_buffer[24];
-    PageInput input;
-    input.capcode = page_json_field(doc["capcode"], capcode_buffer, sizeof(capcode_buffer));
-    input.frequency = page_json_field(doc["frequency"], frequency_buffer, sizeof(frequency_buffer));
-    input.power = nullptr;
-
+static bool resolve_prompt_target(const JsonDocument& doc, uint64_t* capcode, float* frequency, bool* mail_drop) {
     PageParams resolved;
-    PageError page_error = page_params_resolve(input, page_params_defaults(), &resolved);
+    PageError page_error = page_params_from_json(doc["capcode"], doc["frequency"], JsonVariantConst(),
+                                                 page_params_defaults(), settings.frequency_correction_ppm, &resolved);
+    if (page_error == PageError::None && !page_json_mail_drop(doc["mail_drop"], mail_drop)) {
+        page_error = PageError::MailDrop;
+    }
     if (page_error != PageError::None) {
         JsonDocument error_doc;
         error_doc["success"] = false;
@@ -390,8 +387,8 @@ void handle_chatgpt() {
             "    model: model,"
             "    days: dayMask,"
             "    time: time,"
-            "    capcode: parseInt(capcode),"
-            "    frequency: parseFloat(frequency),"
+            "    capcode: capcode,"
+            "    frequency: frequency,"
             "    mail_drop: mailDrop,"
             "    enabled: enabled"
             "  };"
@@ -451,7 +448,7 @@ void handle_chatgpt() {
             "  setPromptModel(prompt.model || '');"
             "  document.getElementById('new-prompt-time').value = prompt.time;"
             "  document.getElementById('new-prompt-capcode').value = prompt.capcode;"
-            "  document.getElementById('new-prompt-frequency').value = prompt.frequency.toFixed(4);"
+            "  document.getElementById('new-prompt-frequency').value = prompt.frequency;"
             "  document.getElementById('new-prompt-maildrop').value = prompt.mail_drop ? '1' : '0';"
             "  const formToggle = document.getElementById('form-toggle-slider');"
             "  const formToggleSwitch = formToggle ? formToggle.parentElement : null;"
@@ -549,7 +546,7 @@ void handle_chatgpt() {
             "  fetch('/chatgpt/test_prompt', {"
             "    method: 'POST',"
             "    headers: { 'Content-Type': 'application/json' },"
-            "    body: JSON.stringify({ prompt: promptText, model: model, capcode: parseInt(capcode), frequency: parseFloat(frequency), mail_drop: mailDrop })"
+            "    body: JSON.stringify({ prompt: promptText, model: model, capcode: capcode, frequency: frequency, mail_drop: mailDrop })"
             "  })"
             "  .then(response => response.json())"
             "  .then(result => result.success ? pollJobStatus('/chatgpt/test_status') : {state: 'failed', error: result.error})"
@@ -913,7 +910,8 @@ void handle_chatgpt_test_prompt() {
     feed_watchdog();
 
     JsonDocument doc;
-    if (deserializeJson(doc, webServer.arg("plain"))) {
+    String plain = webServer.arg("plain");
+    if (page_json_parse(doc, plain.c_str(), plain.length())) {
         webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Invalid JSON format\"}");
         return;
     }
@@ -923,7 +921,7 @@ void handle_chatgpt_test_prompt() {
     override_model.trim();
     uint64_t capcode = 0;
     float frequency = 0.0f;
-    bool mailDrop = doc["mail_drop"] | false;
+    bool mailDrop = false;
 
     if (promptText.length() == 0 || promptText.length() > 250) {
         webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Prompt text must be 1-250 characters\"}");
@@ -935,7 +933,7 @@ void handle_chatgpt_test_prompt() {
         return;
     }
 
-    if (!resolve_prompt_target(doc, &capcode, &frequency)) {
+    if (!resolve_prompt_target(doc, &capcode, &frequency, &mailDrop)) {
         return;
     }
 
@@ -991,7 +989,7 @@ void handle_chatgpt_add_prompt() {
     }
 
     JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, body);
+    DeserializationError error = page_json_parse(doc, body.c_str(), body.length());
     if (error) {
         webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Invalid JSON format\"}");
         return;
@@ -1008,7 +1006,7 @@ void handle_chatgpt_add_prompt() {
     String timeStr = doc["time"];
     uint64_t capcode = 0;
     float frequency = 0.0f;
-    bool mailDrop = doc["mail_drop"] | false;
+    bool mailDrop = false;
     bool enabled = doc["enabled"] | true;
     String model = doc["model"] | "";
     model.trim();
@@ -1033,7 +1031,7 @@ void handle_chatgpt_add_prompt() {
         return;
     }
 
-    if (!resolve_prompt_target(doc, &capcode, &frequency)) {
+    if (!resolve_prompt_target(doc, &capcode, &frequency, &mailDrop)) {
         return;
     }
 
@@ -1099,7 +1097,7 @@ void handle_chatgpt_get_prompt() {
     promptObj["time"] = String(time_str);
 
     promptObj["capcode"] = prompt.capcode;
-    promptObj["frequency"] = prompt.frequency;
+    page_json_set_frequency(promptObj["frequency"].to<JsonVariant>(), prompt.frequency);
     promptObj["mail_drop"] = prompt.mail_drop;
     promptObj["enabled"] = prompt.enabled;
 
@@ -1129,7 +1127,7 @@ void handle_chatgpt_edit_prompt() {
     }
 
     JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, body);
+    DeserializationError error = page_json_parse(doc, body.c_str(), body.length());
     if (error) {
         webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Invalid JSON format\"}");
         return;
@@ -1146,7 +1144,7 @@ void handle_chatgpt_edit_prompt() {
     String timeStr = doc["time"];
     uint64_t capcode = 0;
     float frequency = 0.0f;
-    bool mailDrop = doc["mail_drop"] | false;
+    bool mailDrop = false;
     bool enabled = doc["enabled"] | true;
     String model = doc["model"] | "";
     model.trim();
@@ -1171,7 +1169,7 @@ void handle_chatgpt_edit_prompt() {
         return;
     }
 
-    if (!resolve_prompt_target(doc, &capcode, &frequency)) {
+    if (!resolve_prompt_target(doc, &capcode, &frequency, &mailDrop)) {
         return;
     }
 

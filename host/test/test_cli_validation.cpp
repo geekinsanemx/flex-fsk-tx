@@ -26,10 +26,10 @@ int main() {
     expect(fabs(device_cfg.default_frequency - 929.6125) < 1e-4, "wizard rejects 929x and keeps asking");
     expect(device_cfg.default_power == 10, "wizard rejects 10.5 dBm and keeps asking");
 
-    run_wizard("2000000\n4297068542\n700\n931937500\n18\n20\n");
+    run_wizard("2000000\n4297068542\n700\n931937500\n931.93751\n931.9375\n18\n20.0\n20\n");
     expect(device_cfg.default_capcode == 4297068542ULL, "wizard rejects capcode 2000000, accepts 4297068542");
-    expect(fabs(device_cfg.default_frequency - 931.9375) < 1e-4, "wizard rejects 700 MHz, reads 931937500 as Hz");
-    expect(device_cfg.default_power == 20, "wizard rejects 18 dBm, accepts 20");
+    expect(fabs(device_cfg.default_frequency - 931.9375) < 1e-4, "wizard rejects 700, Hz and 5 decimals, accepts 931.9375");
+    expect(device_cfg.default_power == 20, "wizard rejects 18 and 20.0 dBm, accepts 20");
 
     printf("%s: %d failure(s)\n", failures == 0 ? "OK" : "FAILED", failures);
     return failures == 0 ? 0 : 1;

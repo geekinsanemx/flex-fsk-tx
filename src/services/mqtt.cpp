@@ -74,7 +74,7 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     message[length] = '\0';
 
     JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, message);
+    DeserializationError error = page_json_parse(doc, message, length);
 
     if (error) {
         logMessagef("MQTT: JSON parse error: %s", error.c_str());
@@ -88,29 +88,26 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     String subject = doc["subject"] | "";
     String id = doc["id"] | "";
 
-    bool mail_drop_from_msg = !doc["mail_drop"].isNull();
-    bool mail_drop = mail_drop_from_msg ? doc["mail_drop"] : false;
-
-    char capcode_buffer[24];
-    char frequency_buffer[24];
-    char power_buffer[24];
-    PageInput input;
-    input.capcode = page_json_field(doc["capcode"], capcode_buffer, sizeof(capcode_buffer));
-    input.frequency = page_json_field(doc["frequency"], frequency_buffer, sizeof(frequency_buffer));
-    input.power = page_json_field(doc["power"], power_buffer, sizeof(power_buffer));
-    bool capcode_from_msg = !page_is_blank(input.capcode);
-    bool frequency_from_msg = !page_is_blank(input.frequency);
-    bool power_from_msg = !page_is_blank(input.power);
+    bool mail_drop_from_msg = page_json_present(doc["mail_drop"]);
+    bool capcode_from_msg = page_json_present(doc["capcode"]);
+    bool frequency_from_msg = page_json_present(doc["frequency"]);
+    bool power_from_msg = page_json_present(doc["power"]);
 
     PageParams resolved;
-    PageError page_error = page_params_resolve(input, page_params_defaults(), &resolved);
+    PageError page_error = page_params_from_json(doc["capcode"], doc["frequency"], doc["power"],
+                                                 page_params_defaults(), settings.frequency_correction_ppm, &resolved);
+    bool mail_drop = false;
+    if (page_error == PageError::None && !page_json_mail_drop(doc["mail_drop"], &mail_drop)) {
+        page_error = PageError::MailDrop;
+    }
     if (page_error != PageError::None) {
         const char* reason = page_error_message(page_error);
-        logMessagef("MQTT: Message rejected - %s (capcode=%.32s, frequency=%.32s, power=%.32s)",
+        logMessagef("MQTT: Message rejected - %s (capcode=%.32s, frequency=%.32s, power=%.32s, mail_drop=%.8s)",
                     reason,
-                    page_is_blank(input.capcode) ? "default" : input.capcode,
-                    page_is_blank(input.frequency) ? "default" : input.frequency,
-                    page_is_blank(input.power) ? "default" : input.power);
+                    capcode_from_msg ? doc["capcode"].as<String>().c_str() : "default",
+                    frequency_from_msg ? doc["frequency"].as<String>().c_str() : "default",
+                    power_from_msg ? doc["power"].as<String>().c_str() : "default",
+                    mail_drop_from_msg ? doc["mail_drop"].as<String>().c_str() : "default");
         mqtt_publish_status(String("Message rejected: ") + reason);
         return;
     }
@@ -345,14 +342,20 @@ bool mqtt_connect() {
     logMessagef("MQTT: connect returned %s in %lu ms", connected ? "true" : "false", mqtt_connect_time);
     logMessagef("MQTT: MQTT state code %d", mqttClient.state());
 
+    if (connected && strlen(settings.mqtt_subscribe_topic) > 0) {
+        logMessagef("MQTT: Subscribing to topic: '%s' with QoS 1", settings.mqtt_subscribe_topic);
+        bool subscribed = mqttClient.subscribe(settings.mqtt_subscribe_topic, 1);
+        logMessagef("MQTT: Subscription %s", subscribed ? "successful" : "failed");
+        if (!subscribed) {
+            mqttClient.disconnect();
+            connected = false;
+        }
+    }
+
     if (connected) {
         logMessage("MQTT: Connection successful!");
 
-        if (strlen(settings.mqtt_subscribe_topic) > 0) {
-            logMessagef("MQTT: Subscribing to topic: '%s' with QoS 1", settings.mqtt_subscribe_topic);
-            bool subscribed = mqttClient.subscribe(settings.mqtt_subscribe_topic, 1);
-            logMessagef("MQTT: Subscription %s", subscribed ? "successful" : "failed");
-        } else {
+        if (strlen(settings.mqtt_subscribe_topic) == 0) {
             logMessage("MQTT: No subscribe topic configured");
         }
 

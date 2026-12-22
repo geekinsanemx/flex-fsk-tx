@@ -628,7 +628,7 @@ void handle_root() {
             "  "
             "  var form = document.getElementById('send-form');"
             "  var formData = new FormData(form);"
-            "  if (isMailDrop) formData.append('mail_drop', '1');"
+            "  if (isMailDrop) formData.append('mail_drop', 'true');"
             "  "
             "  fetch('/send', {"
             "    method: 'POST',"
@@ -669,13 +669,20 @@ void handle_send_message() {
     String capcode_arg = webServer.arg("capcode");
     String frequency_arg = webServer.arg("frequency");
     String power_arg = webServer.arg("power");
+    String mail_drop_arg = webServer.arg("mail_drop");
+    String message = webServer.arg("message");
     PageInput input = {capcode_arg.c_str(), frequency_arg.c_str(), power_arg.c_str()};
     PageParams resolved;
-    PageError page_error = page_params_resolve(input, page_params_defaults(), &resolved);
-    if (page_error != PageError::None) {
+    PageError page_error = page_params_resolve(input, page_params_defaults(), settings.frequency_correction_ppm, &resolved);
+    bool mail_drop = false;
+    if (page_error == PageError::None &&
+        !page_parse_mail_drop(webServer.hasArg("mail_drop") ? mail_drop_arg.c_str() : nullptr, &mail_drop)) {
+        page_error = PageError::MailDrop;
+    }
+    if (page_error != PageError::None || page_is_blank(message.c_str())) {
         JsonDocument error_doc;
         error_doc["success"] = false;
-        error_doc["message"] = page_error_message(page_error);
+        error_doc["message"] = page_error != PageError::None ? page_error_message(page_error) : PAGE_MESSAGE_ERROR;
         String error_body;
         serializeJson(error_doc, error_body);
         webServer.send(400, "application/json", error_body);
@@ -685,8 +692,6 @@ void handle_send_message() {
     float frequency = resolved.frequency_mhz;
     int power = (int)resolved.power_dbm;
     uint64_t capcode = resolved.capcode;
-    String message = webServer.arg("message");
-    bool mail_drop = webServer.hasArg("mail_drop");
 
     bool message_was_truncated = false;
     if (message.length() > MAX_FLEX_MESSAGE_LENGTH) {

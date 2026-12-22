@@ -194,18 +194,26 @@ bool at_parse_command(char* cmd_buffer) {
         if (query_pos != NULL) {
             at_send_response_float("FREQPPM", settings.frequency_correction_ppm, 2);
         } else if (equals_pos != NULL) {
-            float ppm = atof(equals_pos + 1);
-            if (ppm < -50.0 || ppm > 50.0) {
+            float ppm = 0.0f;
+            bool active_frequency = current_tx_frequency > 0;
+            if (!page_parse_ppm(equals_pos + 1, &ppm) ||
+                !page_frequency_valid_with_ppm(settings.default_frequency, ppm) ||
+                (active_frequency && !page_frequency_valid_with_ppm(current_tx_frequency, ppm))) {
                 at_send_error();
                 return true;
             }
 
+            float previous_ppm = settings.frequency_correction_ppm;
             settings.frequency_correction_ppm = ppm;
-            save_runtime_settings();
-
-            if (current_tx_frequency > 0) {
-                float corrected_freq = apply_frequency_correction(current_tx_frequency);
-                radio.setFrequency(corrected_freq);
+            bool applied = !active_frequency ||
+                           radio.setFrequency(apply_frequency_correction(current_tx_frequency)) == RADIOLIB_ERR_NONE;
+            if (!applied || !save_runtime_settings()) {
+                settings.frequency_correction_ppm = previous_ppm;
+                if (active_frequency) {
+                    radio.setFrequency(apply_frequency_correction(current_tx_frequency));
+                }
+                at_send_error();
+                return true;
             }
 
             at_send_ok();
@@ -524,7 +532,7 @@ bool at_parse_command(char* cmd_buffer) {
             Serial.print("\r\n");
 
             Serial.print("+DEVICE_FLEX_POWER: ");
-            Serial.print(settings.default_txpower, 1);
+            Serial.print((int)settings.default_txpower);
             Serial.print("\r\n");
 
             at_send_ok();
@@ -541,7 +549,7 @@ bool at_parse_command(char* cmd_buffer) {
             Serial.print(settings.default_frequency, 4);
             Serial.print("\r\n");
             Serial.print("+FLEX_POWER: ");
-            Serial.print(settings.default_txpower, 1);
+            Serial.print((int)settings.default_txpower);
             Serial.print("\r\n");
             at_send_ok();
         } else if (equals_pos != NULL) {
@@ -564,7 +572,8 @@ bool at_parse_command(char* cmd_buffer) {
                 }
                 else if (param_name == "FREQUENCY") {
                     float freq = 0.0f;
-                    if (page_parse_frequency(value_str.c_str(), &freq)) {
+                    if (page_parse_frequency(value_str.c_str(), &freq) &&
+                        page_frequency_valid_with_ppm(freq, settings.frequency_correction_ppm)) {
                         settings.default_frequency = freq;
                         save_runtime_settings();
                         at_send_ok();

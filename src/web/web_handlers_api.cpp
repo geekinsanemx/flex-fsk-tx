@@ -33,31 +33,26 @@ void handle_api_message() {
     }
 
     JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, webServer.arg("plain"));
+    String body = webServer.arg("plain");
+    DeserializationError error = page_json_parse(doc, body.c_str(), body.length());
 
     if (error) {
         webServer.send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
         return;
     }
 
-    if (!doc["message"].is<String>()) {
+    if (!doc["message"].is<const char*>() || page_is_blank(doc["message"].as<const char*>())) {
         webServer.send(400, "application/json", "{\"error\":\"Missing required field: message\"}");
         return;
     }
 
-    char capcode_buffer[24];
-    char frequency_buffer[24];
-    char power_buffer[24];
-    PageInput input;
-    input.capcode = page_json_field(doc["capcode"], capcode_buffer, sizeof(capcode_buffer));
-    input.frequency = page_json_field(doc["frequency"], frequency_buffer, sizeof(frequency_buffer));
-    input.power = page_json_field(doc["power"], power_buffer, sizeof(power_buffer));
-    if (page_is_blank(input.power)) {
-        input.power = page_json_field(doc["tx_power"], power_buffer, sizeof(power_buffer));
-    }
-
     PageParams resolved;
-    PageError page_error = page_params_resolve(input, page_params_defaults(), &resolved);
+    PageError page_error = page_params_from_json(doc["capcode"], doc["frequency"], doc["power"],
+                                                 page_params_defaults(), settings.frequency_correction_ppm, &resolved);
+    bool mail_drop = false;
+    if (page_error == PageError::None && !page_json_mail_drop(doc["mail_drop"], &mail_drop)) {
+        page_error = PageError::MailDrop;
+    }
     if (page_error != PageError::None) {
         JsonDocument error_doc;
         error_doc["error"] = page_error_message(page_error);
@@ -72,20 +67,6 @@ void handle_api_message() {
     int power = (int)resolved.power_dbm;
     String message = doc["message"].as<String>();
 
-    bool mail_drop = false;
-    if (doc["mail_drop"].is<bool>()) {
-        mail_drop = doc["mail_drop"];
-    } else if (doc["mail_drop"].is<String>()) {
-        String mail_drop_str = doc["mail_drop"].as<String>();
-        mail_drop_str.toLowerCase();
-        mail_drop = (mail_drop_str == "true" || mail_drop_str == "1");
-    }
-
-    if (message.length() == 0) {
-        webServer.send(400, "application/json", "{\"error\":\"Message cannot be empty\"}");
-        return;
-    }
-
     bool message_was_truncated = false;
     if (message.length() > MAX_FLEX_MESSAGE_LENGTH) {
         message = truncate_message_with_ellipsis(message);
@@ -94,7 +75,7 @@ void handle_api_message() {
 
     if (queue_add_message(capcode, frequency, power, mail_drop, message.c_str())) {
         JsonDocument response;
-        response["frequency"] = frequency;
+        page_json_set_frequency(response["frequency"].to<JsonVariant>(), frequency);
         response["power"] = power;
         response["capcode"] = capcode;
         response["text"] = message;

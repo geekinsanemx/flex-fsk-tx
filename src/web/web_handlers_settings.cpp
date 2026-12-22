@@ -1350,8 +1350,16 @@ void handle_save_flex() {
     String power_arg = webServer.arg("tx_power");
     String capcode_arg = webServer.arg("default_capcode");
     PageInput input = {capcode_arg.c_str(), frequency_arg.c_str(), power_arg.c_str()};
+    String ppm_arg = webServer.arg("frequency_correction_ppm");
+    float ppm = settings.frequency_correction_ppm;
+    PageError page_error = PageError::None;
+    if (!page_is_blank(ppm_arg.c_str()) && !page_parse_ppm(ppm_arg.c_str(), &ppm)) {
+        page_error = PageError::Correction;
+    }
     PageParams resolved;
-    PageError page_error = page_params_resolve(input, page_params_defaults(), &resolved);
+    if (page_error == PageError::None) {
+        page_error = page_params_resolve(input, page_params_defaults(), ppm, &resolved);
+    }
     if (page_error != PageError::None) {
         send_settings_error(page_error);
         return;
@@ -1360,13 +1368,7 @@ void handle_save_flex() {
     settings.default_frequency = resolved.frequency_mhz;
     settings.default_txpower = resolved.power_dbm;
     settings.default_capcode = resolved.capcode;
-
-    if (webServer.hasArg("frequency_correction_ppm")) {
-        float ppm = webServer.arg("frequency_correction_ppm").toFloat();
-        if (ppm >= -50.0 && ppm <= 50.0) {
-            settings.frequency_correction_ppm = ppm;
-        }
-    }
+    settings.frequency_correction_ppm = ppm;
 
     if (webServer.hasArg("enable_rf_amplifier")) {
         settings.enable_rf_amplifier = (webServer.arg("enable_rf_amplifier") == "1");
@@ -2055,8 +2057,8 @@ void handle_imap_config() {
             "    username: document.getElementById('add_username').value,"
             "    password: document.getElementById('add_password').value,"
             "    check_interval_min: parseInt(document.getElementById('add_check_interval').value),"
-            "    capcode: parseInt(document.getElementById('add_capcode').value),"
-            "    frequency: parseFloat(document.getElementById('add_frequency').value),"
+            "    capcode: document.getElementById('add_capcode').value,"
+            "    frequency: document.getElementById('add_frequency').value,"
             "    mail_drop: document.getElementById('add_mail_drop').value === '1'"
             "  };"
             "  "
@@ -2152,8 +2154,8 @@ void handle_imap_config() {
             "    username: document.getElementById('edit_username_' + index).value,"
             "    password: passwordValue,"
             "    check_interval_min: parseInt(document.getElementById('edit_check_interval_' + index).value),"
-            "    capcode: parseInt(document.getElementById('edit_capcode_' + index).value),"
-            "    frequency: parseFloat(document.getElementById('edit_frequency_' + index).value),"
+            "    capcode: document.getElementById('edit_capcode_' + index).value,"
+            "    frequency: document.getElementById('edit_frequency_' + index).value,"
             "    mail_drop: document.getElementById('edit_mail_drop_' + index).value === '1'"
             "  };"
             "  "
@@ -2207,11 +2209,21 @@ void handle_imap_toggle() {
     }
 }
 
+static void send_imap_page_error(PageError error) {
+    JsonDocument error_doc;
+    error_doc["success"] = false;
+    error_doc["error"] = page_error_message(error);
+    String error_body;
+    serializeJson(error_doc, error_body);
+    webServer.send(400, "application/json", error_body);
+}
+
 void handle_imap_add() {
     reset_oled_timeout();
 
     JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, webServer.arg("plain"));
+    String body = webServer.arg("plain");
+    DeserializationError error = page_json_parse(doc, body.c_str(), body.length());
 
     if (error) {
         webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Invalid JSON\"}");
@@ -2225,12 +2237,20 @@ void handle_imap_add() {
     String username = doc["username"] | "";
     String password = doc["password"] | "";
     uint16_t check_interval_min = doc["check_interval_min"] | IMAP_MIN_CHECK_INTERVAL;
-    uint64_t capcode = doc["capcode"] | settings.default_capcode;
-    float frequency = doc["frequency"] | settings.default_frequency;
-    bool mail_drop = doc["mail_drop"] | false;
+    bool mail_drop = false;
+    PageParams target;
+    PageError page_error = page_params_from_json(doc["capcode"], doc["frequency"], JsonVariantConst(),
+                                                 page_params_defaults(), settings.frequency_correction_ppm, &target);
+    if (page_error == PageError::None && !page_json_mail_drop(doc["mail_drop"], &mail_drop)) {
+        page_error = PageError::MailDrop;
+    }
+    if (page_error != PageError::None) {
+        send_imap_page_error(page_error);
+        return;
+    }
 
     if (add_imap_account(name, server, port, use_ssl, username, password,
-                         check_interval_min, capcode, frequency, mail_drop)) {
+                         check_interval_min, target.capcode, target.frequency_mhz, mail_drop)) {
             imap_failed_cycles = 0;
         logMessage("IMAP: Suspension flags reset due to configuration change");
 
@@ -2310,7 +2330,7 @@ void handle_imap_account_data() {
     doc["username"] = account.username;
     doc["check_interval_min"] = account.check_interval_min;
     doc["capcode"] = account.capcode;
-    doc["frequency"] = account.frequency;
+    page_json_set_frequency(doc["frequency"].to<JsonVariant>(), account.frequency);
     doc["mail_drop"] = account.mail_drop;
 
     String json;
@@ -2332,12 +2352,28 @@ void handle_imap_update() {
     String body = webServer.arg("plain");
     JsonDocument doc;
 
-    if (deserializeJson(doc, body)) {
+    if (page_json_parse(doc, body.c_str(), body.length())) {
         webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Invalid JSON\"}");
         return;
     }
 
     IMAPAccount &account = imap_config.accounts[index];
+
+    PageParams current = page_params_defaults();
+    current.capcode = account.capcode;
+    current.frequency_mhz = account.frequency;
+    PageParams target;
+    PageError page_error = page_params_from_json(doc["capcode"], doc["frequency"], JsonVariantConst(), current,
+                                                 settings.frequency_correction_ppm, &target);
+    bool mail_drop = account.mail_drop;
+    if (page_error == PageError::None && page_json_present(doc["mail_drop"]) &&
+        !page_json_mail_drop(doc["mail_drop"], &mail_drop)) {
+        page_error = PageError::MailDrop;
+    }
+    if (page_error != PageError::None) {
+        send_imap_page_error(page_error);
+        return;
+    }
 
     if (!doc["name"].isNull()) strlcpy(account.name, doc["name"] | "", sizeof(account.name));
     if (!doc["server"].isNull()) strlcpy(account.server, doc["server"] | "", sizeof(account.server));
@@ -2346,9 +2382,9 @@ void handle_imap_update() {
     if (!doc["username"].isNull()) strlcpy(account.username, doc["username"] | "", sizeof(account.username));
     if (!doc["password"].isNull() && doc["password"].as<const char*>() && strlen(doc["password"]) > 0) strlcpy(account.password, doc["password"] | "", sizeof(account.password));
     if (!doc["check_interval_min"].isNull()) account.check_interval_min = doc["check_interval_min"];
-    if (!doc["capcode"].isNull()) account.capcode = doc["capcode"];
-    if (!doc["frequency"].isNull()) account.frequency = doc["frequency"];
-    if (!doc["mail_drop"].isNull()) account.mail_drop = doc["mail_drop"];
+    account.capcode = target.capcode;
+    account.frequency = target.frequency_mhz;
+    account.mail_drop = mail_drop;
 
     account.failed_check_cycles = 0;
     account.suspended = false;
@@ -2535,12 +2571,12 @@ void handle_api_config() {
             "<textarea readonly style='width:100%;height:204px;padding:15px;border:2px solid var(--theme-border);border-radius:8px;font-family:monospace;font-size:13px;box-sizing:border-box;background-color:var(--theme-input);color:var(--theme-text);resize:vertical;'>"
             "{\n"
             "  \"message\": \"Hello World\",\n"
-            "  \"capcode\": 1234567,\n"
-            "  \"frequency\": 931.9375,\n"
-            "  \"power\": 10,\n"
+            "  \"capcode\": \"1234567\",\n"
+            "  \"frequency\": \"931.9375\",\n"
+            "  \"power\": \"10\",\n"
             "  \"mail_drop\": false\n"
             "}\n\n"
-            "Note: All optional fields support both numeric and string formats\n"
+            "Note: capcode, frequency and power are text; numbers are rejected\n"
             "Missing fields use FLEX configuration defaults"
             "</textarea>";
 
@@ -2556,7 +2592,7 @@ void handle_api_config() {
             "     http://" + WiFi.localIP().toString() + "/api \\\n"
             "     -d '{\n"
             "       \"message\": \"Hello World\",\n"
-            "       \"capcode\": 1234567\n"
+            "       \"capcode\": \"1234567\"\n"
             "     }'"
             "</textarea>";
 
@@ -2572,7 +2608,7 @@ void handle_api_config() {
             "{\n"
             "  \"status\": \"queued\",\n"
             "  \"message\": \"Message queued\",\n"
-            "  \"frequency\": 931.9375,\n"
+            "  \"frequency\": \"931.9375\",\n"
             "  \"power\": 10,\n"
             "  \"capcode\": 1234567,\n"
             "  \"text\": \"Hello World\",\n"
@@ -2604,8 +2640,8 @@ void handle_api_config() {
             "<ul style='margin:0;padding-left:20px;line-height:1.8;'>"
             "<li><strong>Queue System:</strong> Messages are queued for sequential transmission</li>"
             "<li><strong>Auto-Truncation:</strong> Messages longer than 248 characters are automatically truncated</li>"
-            "<li><strong>Dual Type Support:</strong> All fields accept both numeric and string values</li>"
-            "<li><strong>Frequency Conversion:</strong> Supports both MHz (931.9375) and Hz (931937500) formats</li>"
+            "<li><strong>Field Types:</strong> capcode, frequency and power must be text (\"1234567\", \"931.9375\", \"10\"); JSON numbers are rejected</li>"
+            "<li><strong>Exact Values:</strong> Values are accepted exactly as sent or rejected; no Hz values, no rounding, no spaces</li>"
             "<li><strong>Default Values:</strong> Missing optional fields use FLEX configuration defaults</li>"
             "<li><strong>EMR Support:</strong> Messages benefit from Emergency Message Resynchronization</li>"
             "<li><strong>HTTP Basic Auth:</strong> Same credentials for all API endpoints</li>"

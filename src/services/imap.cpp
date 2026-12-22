@@ -7,6 +7,7 @@
 #include "../services/imap.h"
 #include "../core/logging.h"
 #include "../core/storage.h"
+#include "../protocol/page_arduino.h"
 #include "../protocol/transmission.h"
 #include "../protocol/flex_protocol.h"
 #include "../core/hardware.h"
@@ -589,7 +590,7 @@ bool save_imap_config() {
         account["password"] = base64_encode_string(String(imap_config.accounts[i].password));
         account["check_interval_min"] = imap_config.accounts[i].check_interval_min;
         account["capcode"] = imap_config.accounts[i].capcode;
-        account["frequency"] = imap_config.accounts[i].frequency;
+        page_json_set_frequency(account["frequency"].to<JsonVariant>(), imap_config.accounts[i].frequency);
         account["mail_drop"] = imap_config.accounts[i].mail_drop;
         account["failed_check_cycles"] = imap_config.accounts[i].failed_check_cycles;
         account["suspended"] = imap_config.accounts[i].suspended;
@@ -662,8 +663,15 @@ bool load_imap_config() {
         String decoded_password = base64_decode_string(encoded_password);
         strlcpy(temp_account.password, decoded_password.c_str(), sizeof(temp_account.password));
         temp_account.check_interval_min = max((uint16_t)(account["check_interval_min"] | IMAP_MIN_CHECK_INTERVAL), (uint16_t)IMAP_MIN_CHECK_INTERVAL);
-        temp_account.capcode = account["capcode"] | settings.default_capcode;
-        temp_account.frequency = account["frequency"] | settings.default_frequency;
+        PageParams target;
+        PageError target_error = page_params_stored(account["capcode"], account["frequency"], JsonVariantConst(),
+                                                    page_params_defaults(), settings.frequency_correction_ppm, &target);
+        if (target_error != PageError::None) {
+            logMessagef("IMAP: Account '%s' invalid stored value replaced with the device default - %s",
+                        temp_account.name, page_error_message(target_error));
+        }
+        temp_account.capcode = target.capcode;
+        temp_account.frequency = target.frequency_mhz;
         temp_account.mail_drop = account["mail_drop"] | false;
 
         temp_account.last_check = 0;

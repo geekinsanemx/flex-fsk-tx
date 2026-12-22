@@ -86,9 +86,9 @@ Transmits a FLEX paging message with specified parameters. Requires HTTP Basic A
 
 ```json
 {
-  "capcode": 1234567,
-  "frequency": 931.9375,
-  "power": 10,
+  "capcode": "1234567",
+  "frequency": "931.9375",
+  "power": "10",
   "message": "Your message text",
   "mail_drop": false
 }
@@ -98,31 +98,18 @@ Transmits a FLEX paging message with specified parameters. Requires HTTP Basic A
 
 | Attribute | Type | Required | Range/Format | Description |
 |-----------|------|----------|--------------|-------------|
-| `message` | string | ✅ | 1-248 characters (auto-truncated if longer) | Message text (ASCII printable chars) |
-| `capcode` | integer or decimal string | ❌ | 1-1933312 or 2101249-4297068542 | Target FLEX capcode. Falls back to the device's default capcode (FLEX tab settings) if omitted or blank |
-| `frequency` | number or decimal string | ❌ | 400-525 or 862-1000 MHz | Transmission frequency. A value above 1000 is read as Hz. Falls back to the device's default frequency if omitted or blank |
-| `power` | integer or decimal string | ❌ | 2-17 or 20 dBm | Transmit power, whole dBm. Falls back to the device's default power if omitted or blank |
-| `tx_power` | integer or decimal string | ❌ | 2-17 or 20 dBm | Alternate field name accepted for `power` (used only if `power` is absent or blank) |
-| `mail_drop` | boolean | ❌ | true/false | Mail drop flag (default: false) |
+| `message` | string | ✅ | 1-248 characters (auto-truncated if longer), not blank | Message text (ASCII printable chars) |
+| `capcode` | digit string | ❌ | 1-1933312 or 2101249-4297068542 | Target FLEX capcode as text (`"1234567"`), no leading zeros; a JSON number is rejected. Falls back to the device's default capcode (FLEX tab settings) if omitted or blank |
+| `frequency` | string | ❌ | 400-525 or 862-1000 MHz, up to 4 decimals | Transmission frequency in MHz as text (`"931.9375"`); a JSON number is rejected. Falls back to the device's default frequency if omitted or blank |
+| `power` | digit string | ❌ | 2-17 or 20 dBm | Transmit power as text (`"10"`); a JSON number and `"20.0"` are rejected. Falls back to the device's default power if omitted or blank |
+| `mail_drop` | boolean or `"true"`/`"false"` | ❌ | true/false | Mail drop flag (default: false) |
 
 **Validation**: `/api` applies the same rules as MQTT, Grafana, the web form and the AT commands.
-String values must be plain decimals (no hexadecimal or exponent); JSON numbers are read by their value,
-and `capcode` must be a JSON integer or a decimal string. A field that is present but invalid
-returns HTTP 400 with the reason and nothing is queued.
-
-#### Frequency Format Support
-
-The API accepts frequency in two formats with automatic conversion:
-
-```json
-// MHz format (recommended)
-{"frequency": 931.9375}
-
-// Hz format (auto-converted)
-{"frequency": 929662500}
-```
-
-**Conversion Rule**: Values > 1000 are treated as Hz and divided by 1,000,000.
+A value is accepted exactly as sent or rejected; nothing is converted: no Hz values, no rounding, no
+surrounding spaces, no leading zeros, no sign, no exponent or hexadecimal. The body must be one valid
+JSON document; anything after it other than whitespace is rejected. The frequency must also stay
+within the band after the device's PPM correction (`Invalid PPM correction...`). A field that is
+present but invalid returns HTTP 400 with the reason and nothing is queued.
 
 #### Response Format
 
@@ -133,7 +120,7 @@ immediately or the message is queued behind others — there is no 202 response 
 **Immediate Transmission** (device idle, HTTP 200):
 ```json
 {
-  "frequency": 931.9375,
+  "frequency": "931.9375",
   "power": 10,
   "capcode": 1234567,
   "text": "Your message text",
@@ -146,7 +133,7 @@ immediately or the message is queued behind others — there is no 202 response 
 **Queued Behind Other Messages** (device busy, HTTP 200):
 ```json
 {
-  "frequency": 931.9375,
+  "frequency": "931.9375",
   "power": 10,
   "capcode": 1234567,
   "text": "Your message text",
@@ -163,7 +150,7 @@ mention truncation, e.g. `"Message truncated to 248 chars and queued for immedia
 **Error Response** (HTTP 400/401/405/503) — flat shape:
 ```json
 {
-  "error": "Invalid frequency. Valid: 400-525 or 862-1000 MHz (values above 1000 are read as Hz)"
+  "error": "Invalid frequency. Valid: 400-525 or 862-1000 MHz, up to 4 decimals"
 }
 ```
 
@@ -199,7 +186,9 @@ Requires HTTP Basic Auth (same credentials as `/api`).
 
 The request body must be a **bare JSON array** of alert objects — not an object wrapping an
 `"alerts"` key. `handle_grafana_webhook()` calls `doc.is<JsonArray>()` and rejects anything else
-with `400 {"error":"Expected JSON array of alerts"}`.
+with `400 {"error":"Expected JSON array of alerts"}`. An array element that is not an object is
+reported in its result with `"error": "Expected alert object"` and is not queued; the other alerts
+are still processed.
 
 ```json
 [
@@ -222,10 +211,10 @@ with `400 {"error":"Expected JSON array of alerts"}`.
 | Grafana Field | FLEX Mapping | Required | Description |
 |--------------|--------------|----------|-------------|
 | `endsAt` | FIRING/RESOLVED prefix | ❌ | `"0001-01-01T00:00:00Z"` (Alertmanager's "not yet resolved" sentinel) → `FIRING`; any other value → `RESOLVED`. There is no `status` field lookup. |
-| `labels.alertname` | Alert name | ❌ | Falls back to `"Unknown Alert"` if missing |
-| `labels.capcode` / `labels.pager_capcode` | Target capcode | ❌ | `capcode` wins when present; `pager_capcode` is used only when `capcode` is missing or blank. Falls back to the device's default capcode when both are missing or blank. Valid ranges: 1-1933312 or 2101249-4297068542 |
-| `labels.frequency` / `labels.pager_frequency` | Transmission frequency | ❌ | Same precedence as capcode. Falls back to the device's default frequency when both are missing or blank. A value above 1000 is read as Hz, otherwise MHz. Valid: 400-525 or 862-1000 MHz |
-| `labels.mail_drop` / `labels.pager_mail_drop` | Mail drop flag | ❌ | Default `false` |
+| `labels.alertname` | Alert name | ❌ | Falls back to `"Unknown Alert"` if missing, empty or not a string |
+| `labels.capcode` | Target capcode | ❌ | Falls back to the device's default capcode when missing or blank. Valid ranges: 1-1933312 or 2101249-4297068542 |
+| `labels.frequency` | Transmission frequency | ❌ | Falls back to the device's default frequency when missing or blank. MHz with up to 4 decimals: 400-525 or 862-1000 |
+| `labels.mail_drop` | Mail drop flag | ❌ | `"true"` or `"false"`; default `false` |
 | `annotations.summary` → `annotations.description` → `annotations.message` → `"Alert triggered"` | Message body | ❌ | First non-empty field in this fallback order wins |
 
 Transmit power always uses the device's default power (`settings.default_txpower`) — there is no
@@ -245,7 +234,7 @@ same ellipsis rule as `/api`.
       "alert_index": 1,
       "alert_name": "HighCPUUsage",
       "capcode": 1234567,
-      "frequency": 931.9375,
+      "frequency": "931.9375",
       "message": "[FIRING] HighCPUUsage: CPU usage exceeds 90%",
       "truncated": false,
       "success": true
@@ -259,11 +248,14 @@ same ellipsis rule as `/api`.
 A failed entry sets `"success": false` and adds an `"error"` field on that result object, without
 aborting the rest of the batch:
 
-- A present but invalid capcode or frequency label rejects that alert with the reason, for example
-  `"Invalid frequency. Valid: 400-525 or 862-1000 MHz (values above 1000 are read as Hz)"`. The
-  alert is not queued, and its result has no `capcode` or `frequency`. Spaces around a label value
-  are ignored. The same rejection applies when a label is missing and the device default it falls
-  back to (including the default power) is outside the valid ranges.
+- A present but invalid capcode, frequency or mail_drop label rejects that alert with the reason, for example
+  `"Invalid frequency. Valid: 400-525 or 862-1000 MHz, up to 4 decimals"`. The
+  alert is not queued, and its result has no `capcode` or `frequency`. A value with spaces around it
+  is invalid. The legacy labels `pager_capcode`, `pager_frequency` and `pager_mail_drop` are no longer
+  read: an alert that carries one of them with a non-null value is rejected with `"Unsupported label
+  pager_capcode: use capcode"` (or the matching name), so it is never sent to a different pager. The
+  same rejection applies when a label is missing and the device default it falls back to (including
+  the default power) is outside the valid ranges.
 - A full queue sets `"error": "Queue is full"`.
 
 **Grafana Disabled** (HTTP 503):
@@ -344,12 +336,12 @@ This is the web interface's own send path (used by the `/` page's message form),
 `/api`. It requires HTTP Basic Auth and a same-origin `Origin` header (browser route), is
 form-encoded (not JSON). It applies the same validation as `/api`.
 
-Required form fields: `frequency`, `power`, `capcode`, `message`. Optional: `mail_drop` (presence
-of the field, any value, counts as true).
+Required form fields: `frequency`, `power`, `capcode`, `message`. Optional: `mail_drop` (`true` or
+`false`; absent or blank means false).
 
-**Validation**: capcode 1-1933312 or 2101249-4297068542, frequency 400-525 or 862-1000 MHz (a value
-above 1000 is read as Hz) and power 2-17 or 20 dBm. An invalid value returns HTTP 400
-`{"success":false,"message":"<reason>"}` and nothing is queued.
+**Validation**: capcode 1-1933312 or 2101249-4297068542, frequency 400-525 or 862-1000 MHz with up
+to 4 decimals and power 2-17 or 20 dBm, each exactly as typed; the message must not be blank. An
+invalid value returns HTTP 400 `{"success":false,"message":"<reason>"}` and nothing is queued.
 
 **Response codes**: **200** if the device was idle (immediate transmission) or **202** if queued
 behind other messages — a real 200/202 split, unlike `/api`. Response shape is
@@ -473,9 +465,9 @@ curl -X POST http://192.168.1.100/api \
   -u admin:passw0rd \
   -H "Content-Type: application/json" \
   -d '{
-    "capcode": 1234567,
-    "frequency": 931.9375,
-    "power": 10,
+    "capcode": "1234567",
+    "frequency": "931.9375",
+    "power": "10",
     "message": "Hello from REST API"
   }'
 ```
@@ -486,9 +478,9 @@ curl -X POST http://192.168.1.100/api \
   -u admin:passw0rd \
   -H "Content-Type: application/json" \
   -d '{
-    "capcode": 1234567,
-    "frequency": 931.9375,
-    "power": 15,
+    "capcode": "1234567",
+    "frequency": "931.9375",
+    "power": "15",
     "message": "Urgent notification",
     "mail_drop": true
   }'
@@ -500,19 +492,6 @@ curl -X POST http://192.168.1.100/api \
   -u admin:passw0rd \
   -H "Content-Type: application/json" \
   -d '{"message": "Uses device default capcode/frequency/power"}'
-```
-
-**Using Hz Frequency Format**:
-```bash
-curl -X POST http://192.168.1.100/api \
-  -u admin:passw0rd \
-  -H "Content-Type: application/json" \
-  -d '{
-    "capcode": 1234567,
-    "frequency": 929662500,
-    "power": 10,
-    "message": "Hz format test"
-  }'
 ```
 
 **Test Grafana Webhook** (bare array body):
@@ -541,7 +520,7 @@ curl -X POST http://192.168.1.100/api/v1/alerts \
 import requests
 import json
 
-def send_flex_message(device_ip, capcode, message, frequency=931.9375, power=10, mail_drop=False,
+def send_flex_message(device_ip, capcode, message, frequency="931.9375", power="10", mail_drop=False,
                        username="admin", password="passw0rd"):
     url = f"http://{device_ip}/api"
 
@@ -640,7 +619,7 @@ class FlexAPI:
 api = FlexAPI("192.168.1.100", "admin", "passw0rd")
 
 try:
-    result = api.send_message(capcode=1234567, message="Advanced Python client test", power=15, mail_drop=True)
+    result = api.send_message(capcode="1234567", message="Advanced Python client test", power="15", mail_drop=True)
     print(f"Message sent successfully: {result['data']}")
 except Exception as e:
     print(f"Error: {e}")
@@ -752,9 +731,9 @@ async function sendMessage() {
 
     try {
         const result = await api.sendMessage('Node.js API test', {
-            capcode: 1234567,
-            frequency: 931.9375,
-            power: 15,
+            capcode: "1234567",
+            frequency: "931.9375",
+            power: "15",
             mail_drop: true
         });
 
@@ -824,7 +803,7 @@ send_flex_message() {
     local payload=$(cat <<EOF
 {
     "capcode": $capcode,
-    "frequency": $frequency,
+    "frequency": "$frequency",
     "power": $power,
     "message": "$message",
     "mail_drop": $mail_drop
@@ -969,7 +948,7 @@ nmap -sn 192.168.1.0/24 | grep -B2 "TTGO\|ESP32\|Heltec"
 **Parameter Validation Error (400)**:
 ```json
 {
-  "error": "Invalid frequency. Valid: 400-525 or 862-1000 MHz (values above 1000 are read as Hz)"
+  "error": "Invalid frequency. Valid: 400-525 or 862-1000 MHz, up to 4 decimals"
 }
 ```
 

@@ -93,9 +93,9 @@ tiered/versioned subset — every command below is available on every build of t
 
 | Command | Type | Parameters | Response | Description |
 |---------|------|------------|----------|-------------|
-| `AT+FREQ=<value>` | Set | `<value>`: 400-525 or 862-1000 MHz; a value above 1000 is read as Hz | `OK` / `ERROR` | Set transmission frequency |
+| `AT+FREQ=<value>` | Set | `<value>`: 400-525 or 862-1000 MHz, up to 4 decimals | `OK` / `ERROR` | Set transmission frequency |
 | `AT+FREQ?` | Query | None | `+FREQ: <value>`<br>`OK` | Query current frequency setting |
-| `AT+FREQPPM=<value>` | Set | `<value>`: -50.0 to +50.0 (PPM) | `OK` / `ERROR` | Set frequency correction in PPM |
+| `AT+FREQPPM=<value>` | Set | `<value>`: -50 to 50 PPM, up to 2 decimals, no `+` sign or leading zeros (`4.3`, `-12.25`) | `OK` / `ERROR` | Set frequency correction in PPM. `ERROR` if the default or the active frequency would leave the band, or if the radio or the save fails; nothing changes then |
 | `AT+FREQPPM?` | Query | None | `+FREQPPM: <value>`<br>`OK` | Query current frequency correction |
 | `AT+POWER=<value>` | Set | `<value>`: 2-17 or 20 dBm | `OK` / `ERROR` | Set transmission power |
 | `AT+POWER?` | Query | None | `+POWER: <value>`<br>`OK` | Query current power setting |
@@ -361,8 +361,8 @@ AT+LOGS?
 
 ### Parameter Validation
 
-- **Frequency**: 400-525 or 862-1000 MHz (`AT+FREQ`, `AT+FLEX=FREQUENCY,...`); a value above 1000 is read as Hz
-- **Power**: 2-17 or 20 dBm, whole numbers (`AT+POWER`, `AT+FLEX=POWER,...`)
+- **Frequency**: 400-525 or 862-1000 MHz with up to 4 decimals (`AT+FREQ`, `AT+FLEX=FREQUENCY,...`)
+- **Power**: 2-17 or 20 dBm, whole numbers; `20.0` is rejected (`AT+POWER`, `AT+FLEX=POWER,...`)
 - **Frequency correction**: -50.0 to +50.0 PPM
 - **Capcode**: 1-1933312 or 2101249-4297068542
 - **Binary data length**: 1-2048 bytes
@@ -402,8 +402,11 @@ AT+FREQPPM?
 **Notes**:
 - Correction range: -50.0 to +50.0 PPM
 - Applied to all frequency settings (AT commands, web interface, API)
-- `AT+FREQPPM=` auto-saves via `save_runtime_settings()` — no separate save step needed, and the
-  correction persists across power cycles
+- `AT+FREQPPM=` auto-saves via `save_runtime_settings()` — no separate save step needed. The value
+  is stored as text in `settings.json` and as the calibration in NVS (internal flash, its own key
+  that survives core configuration version changes). On boot the settings value is used; if it is 0
+  or invalid, the NVS calibration is used instead. A full flash erase (`erase_flash`) removes NVS
+  too, so keep a backup
 
 ### Automated Scripting
 
@@ -468,7 +471,7 @@ Instead of AT commands, you can use the REST API:
 curl -X POST http://DEVICE_IP/api \
   -u username:password \
   -H "Content-Type: application/json" \
-  -d '{"capcode":1234567,"frequency":931.9375,"power":10,"message":"Hello World"}'
+  -d '{"capcode":"1234567","frequency":"931.9375","power":"10","message":"Hello World"}'
 ```
 
 ## Troubleshooting

@@ -1683,7 +1683,7 @@ static void collect_default_configuration(void)
     float frequency_mhz = 0.0f;
     snprintf(default_text, sizeof(default_text), "%.4f",
              (device_cfg.default_frequency > 0) ? device_cfg.default_frequency : 929.6625);
-    while (get_string_input("Default Frequency (MHz, or Hz above 1000)", input, sizeof(input), default_text) < 0 ||
+    while (get_string_input("Default Frequency (MHz, up to 4 decimals)", input, sizeof(input), default_text) < 0 ||
            !page_parse_frequency(input, &frequency_mhz)) {
         printf("%s\n", page_error_message(PageError::Frequency));
     }
