@@ -19,8 +19,9 @@ TINYFLEX_DIR = ../include/tinyflex
 TINYFLEX_HEADER = $(TINYFLEX_DIR)/tinyflex.h
 
 # Source and object files
-SOURCES = flex-fsk-tx.cpp
-OBJECTS = $(OBJ_DIR)/flex-fsk-tx.o
+SOURCES = flex-fsk-tx.cpp ../src/protocol/page.cpp
+OBJECTS = $(OBJ_DIR)/flex-fsk-tx.o $(OBJ_DIR)/page.o
+BOARD_DEFINE = -DTTGO_LORA32_V21
 TARGET = $(BIN_DIR)/flex-fsk-tx
 
 # Include paths
@@ -40,9 +41,19 @@ $(TARGET): $(OBJECTS)
 	@echo "Build complete: $(TARGET)"
 
 # Compile main application (depends on tinyflex header)
-$(OBJ_DIR)/flex-fsk-tx.o: flex-fsk-tx.cpp $(TINYFLEX_HEADER)
+$(OBJ_DIR)/flex-fsk-tx.o: flex-fsk-tx.cpp $(TINYFLEX_HEADER) ../src/protocol/page.h
 	@echo "Compiling flex-fsk-tx.cpp..."
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
+
+# Shared page validation core (same rules as the firmware)
+$(OBJ_DIR)/page.o: ../src/protocol/page.cpp ../src/protocol/page.h
+	@echo "Compiling page.cpp..."
+	$(CXX) $(CXXFLAGS) $(BOARD_DEFINE) -c $< -o $@
+
+# Regression tests for user input validation
+test: directories $(OBJ_DIR)/page.o
+	$(CXX) $(CXXFLAGS) $(INCLUDES) test/test_cli_validation.cpp $(OBJ_DIR)/page.o -o $(BIN_DIR)/test_cli_validation
+	./$(BIN_DIR)/test_cli_validation
 
 # Install target
 install: $(TARGET)
@@ -104,7 +115,7 @@ help:
 	@echo "  make clean"
 
 # Phony targets
-.PHONY: all clean install uninstall debug check-deps help directories
+.PHONY: all clean install uninstall debug check-deps help directories test
 
 # Dependencies check before building
 $(OBJECTS): | check-deps

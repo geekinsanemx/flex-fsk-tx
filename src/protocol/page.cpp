@@ -148,9 +148,22 @@ static bool parse_frequency(const char* value, float* out) {
     return true;
 }
 
+static bool fraction_is_zero(const char* value) {
+    const char* dot = strchr(value, '.');
+    if (dot == nullptr) {
+        return true;
+    }
+    for (const char* p = dot + 1; *p != '\0'; ++p) {
+        if (*p != '0') {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool parse_power(const char* value, int8_t* out) {
     double parsed = 0.0;
-    if (!parse_number(value, &parsed) || !page_power_valid(parsed)) {
+    if (!fraction_is_zero(value) || !parse_number(value, &parsed) || !page_power_valid(parsed)) {
         return false;
     }
     *out = (int8_t)parsed;

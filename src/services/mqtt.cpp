@@ -12,7 +12,6 @@
 #include "../protocol/transmission.h"
 #include "../protocol/flex_protocol.h"
 #include "../protocol/page_arduino.h"
-#include "../protocol/delivery_arduino.h"
 #include "../network/network.h"
 #include "../network/gsm.h"
 #include "../network/wifi.h"
@@ -36,12 +35,11 @@ int mqtt_failed_cycles = 0;
 unsigned long mqtt_next_retry_time = 0;
 MQTTActivity mqtt_activity_log[10];
 int mqtt_activity_count = 0;
-static String mqtt_deferred_status_payload = "";
+String mqtt_deferred_status_payload = "";
 
 const int MAX_CONNECTION_FAILURES = 5;
 const uint8_t MQTT_MAX_REBOOTS = 5;
 
-static unsigned long mqtt_initialized_time = 0;
 static bool mqtt_failure_notification_sent = false;
 static device_state_t mqtt_previous_state = STATE_IDLE;
 static bool mqtt_state_active = false;
@@ -68,32 +66,6 @@ static inline void restore_mqtt_state() {
     }
 }
 
-static String extract_raw_id(const char* message) {
-    String raw_msg = String(message);
-    int id_start = raw_msg.indexOf("\"id\":\"");
-    if (id_start == -1) {
-        return "";
-    }
-    id_start += 6;
-    int id_end = raw_msg.indexOf("\"", id_start);
-    return id_end == -1 ? String("") : raw_msg.substring(id_start, id_end);
-}
-
-static bool read_ts(JsonVariantConst ts_value, uint64_t* ts) {
-    *ts = 0;
-    if (ts_value.isNull()) {
-        return true;
-    }
-    if (ts_value.is<uint64_t>()) {
-        *ts = ts_value.as<uint64_t>();
-        return true;
-    }
-    if (ts_value.is<double>() && !ts_value.is<bool>()) {
-        return delivery_ts_from_number(ts_value.as<double>(), ts);
-    }
-    return false;
-}
-
 static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     logMessagef("MQTT: Message received on topic '%s' (%d bytes)", topic, length);
 
@@ -107,7 +79,6 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     if (error) {
         logMessagef("MQTT: JSON parse error: %s", error.c_str());
         logMessagef("MQTT: Problematic JSON: %.120s", message);
-        delivery_ack(extract_raw_id(message).c_str(), DeliveryState::Rejected, DeliveryReason::InvalidJson);
         return;
     }
 
@@ -116,22 +87,6 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     String msg = doc["message"] | "";
     String subject = doc["subject"] | "";
     String id = doc["id"] | "";
-    uint64_t timestamp = 0;
-    bool ts_ok = read_ts(doc["ts"], &timestamp);
-    bool tracked = delivery_id_valid(id.c_str());
-
-    if (id.length() > 0 && !tracked) {
-        logMessagef("MQTT: Message id not tracked (invalid or longer than %u chars)", (unsigned)DELIVERY_ID_MAX_LEN);
-    }
-
-    uint32_t now = 0;
-    bool time_valid = delivery_time_valid(&now);
-    DeliveryReason inbound_reason = classify_inbound(ts_ok, timestamp, now, time_valid);
-    if (inbound_reason != DeliveryReason::None) {
-        logMessagef("MQTT: Message not accepted - %s", delivery_reason_text(inbound_reason));
-        delivery_ack(id.c_str(), DeliveryState::Rejected, inbound_reason);
-        return;
-    }
 
     bool mail_drop_from_msg = !doc["mail_drop"].isNull();
     bool mail_drop = mail_drop_from_msg ? doc["mail_drop"] : false;
@@ -157,7 +112,6 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
                     page_is_blank(input.frequency) ? "default" : input.frequency,
                     page_is_blank(input.power) ? "default" : input.power);
         mqtt_publish_status(String("Message rejected: ") + reason);
-        delivery_ack(id.c_str(), DeliveryState::Rejected, delivery_reason_from_page_error(page_error));
         return;
     }
 
@@ -165,9 +119,8 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     float frequency = resolved.frequency_mhz;
     int power = (int)resolved.power_dbm;
 
-    if (msg.length() == 0) {
+    if (page_is_blank(msg.c_str())) {
         logMessage("MQTT: Message rejected - missing mandatory 'message' field");
-        delivery_ack(id.c_str(), DeliveryState::Rejected, DeliveryReason::MissingMessage);
         return;
     }
 
@@ -187,13 +140,6 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
 
     paging_message = truncate_message_with_ellipsis(paging_message);
 
-    JsonDocument debugDoc;
-    debugDoc["type"] = type;
-    debugDoc["from"] = from;
-    debugDoc["subject"] = subject;
-    debugDoc["message"] = msg;
-    String debugJson;
-    serializeJson(debugDoc, debugJson);
 
     String param_sources = "";
     if (!capcode_from_msg) param_sources += "capcode=default,";
@@ -214,8 +160,7 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     String activity_details = "From: " + (from.length() > 0 ? from : String("MQTT")) +
                               " | Msg: " + msg_preview;
 
-    bool tx_success = queue_add_message(capcode, frequency, power, mail_drop, paging_message.c_str(),
-                                        tracked ? id.c_str() : nullptr);
+    bool tx_success = queue_add_message(capcode, frequency, power, mail_drop, paging_message.c_str());
 
     mqtt_log_activity("Message Received", activity_details.c_str(), tx_success,
                       frequency, capcode);
@@ -234,7 +179,6 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
                  id.length() ? id.c_str() : "none", from.c_str());
         logMessage(log_msg);
         mqtt_publish_status("Queue full - message rejected");
-        delivery_ack(id.c_str(), DeliveryState::Failed, DeliveryReason::QueueFull);
     }
 }
 
@@ -392,7 +336,6 @@ bool mqtt_connect() {
     feed_watchdog();
 
     unsigned long mqtt_connect_start = millis();
-    unsigned long connect_timeout_ms = 10000UL;
 
     bool connected = mqttClient.connect(settings.mqtt_thing_name, NULL, NULL, NULL, 0, 0, NULL, false);
     unsigned long mqtt_connect_time = millis() - mqtt_connect_start;
@@ -482,7 +425,6 @@ void mqtt_initialize() {
 
     if (mqtt_suspended) {
         mqtt_initialized = true;
-        mqtt_initialized_time = millis();
         mqtt_next_retry_time = millis();
         logMessage("MQTT: Starting in suspended state (reboot limit reached)");
         return;
@@ -490,11 +432,9 @@ void mqtt_initialize() {
 
     if (mqtt_connect()) {
         mqtt_initialized = true;
-        mqtt_initialized_time = millis();
         logMessage("MQTT: Initialization successful - connected");
     } else {
         mqtt_initialized = true;
-        mqtt_initialized_time = millis();
         logMessage("MQTT: Initial connection failed, will retry in mqtt_loop()");
     }
 }
@@ -611,6 +551,9 @@ void mqtt_loop() {
         }
     }
     else {
+        if (queue_is_full()) {
+            return;
+        }
         if (!mqttClient.loop()) {
             logMessagef("MQTT: WARNING - loop() returned false at %lu ms", now);
         }
@@ -646,47 +589,8 @@ static void mqtt_publish_status(const String& status) {
     }
 }
 
-static bool publish_delivery_ack(const AckEvent& entry) {
-    JsonDocument doc;
-    doc["type"] = "delivery_ack";
-    doc["message_id"] = entry.id;
-    doc["status"] = delivery_state_name(entry.state);
-    doc["device"] = String(settings.mqtt_thing_name);
-    doc["timestamp"] = getUnixTimestamp();
-    if (entry.reason != DeliveryReason::None) {
-        doc["reason"] = delivery_reason_text(entry.reason);
-    }
-
-    String payload;
-    serializeJson(doc, payload);
-    if (!mqttClient.publish(settings.mqtt_publish_topic, payload.c_str())) {
-        return false;
-    }
-    logMessagef("MQTT: Delivery ACK sent for %s (%s)", entry.id, delivery_state_name(entry.state));
-    return true;
-}
-
-bool mqtt_has_deferred() {
-    if (!settings.mqtt_enabled || strlen(settings.mqtt_publish_topic) == 0) {
-        return false;
-    }
-    return delivery_ack_pending() || mqtt_deferred_status_payload.length() > 0;
-}
-
 void mqtt_flush_deferred() {
-    if (!settings.mqtt_enabled || strlen(settings.mqtt_publish_topic) == 0 || !mqttClient.connected()) {
-        return;
-    }
-
-    AckEvent entry;
-    while (!transmission_guard_active() && delivery_ack_peek(&entry)) {
-        if (!publish_delivery_ack(entry)) {
-            return;
-        }
-        delivery_ack_pop();
-    }
-
-    if (transmission_guard_active()) {
+    if (!settings.mqtt_enabled || !mqttClient.connected()) {
         return;
     }
 

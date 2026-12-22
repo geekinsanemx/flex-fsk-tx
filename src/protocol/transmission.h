@@ -9,7 +9,6 @@
 #include <Arduino.h>
 #include <RadioLib.h>
 #include "../core/config.h"
-#include "../protocol/delivery.h"
 
 // =============================================================================
 // DEVICE STATE MACHINE
@@ -43,7 +42,6 @@ struct QueuedMessage {
     int power;
     bool mail_drop;
     char message[MAX_FLEX_MESSAGE_LENGTH + 1];
-    char message_id[DELIVERY_ID_MAX_LEN + 1];
 };
 
 extern QueuedMessage message_queue[MAX_QUEUE_SIZE];
@@ -104,8 +102,7 @@ bool is_valid_state_transition(device_state_t from, device_state_t to);
 
 bool queue_is_empty();
 bool queue_is_full();
-bool queue_add_message(uint64_t capcode, float frequency, int power, bool mail_drop, const char* message,
-                       const char* message_id = nullptr);
+bool queue_add_message(uint64_t capcode, float frequency, int power, bool mail_drop, const char* message);
 struct QueuedMessage* queue_get_next_message();
 void queue_remove_message();
 bool queue_add_raw_buffer(int length);

@@ -65,7 +65,7 @@ static void test_power_accepted() {
 }
 
 static void test_power_rejected() {
-    const char* cases[] = {"0", "1", "18", "19", "21", "-4", "10.5", "10.0000001", "abc", "true"};
+    const char* cases[] = {"0", "1", "18", "19", "21", "-4", "10.5", "10.0000001", "10.0000000000000001", "abc", "true"};
     for (const char* c : cases) {
         PageParams out;
         TEST_ASSERT_EQUAL_MESSAGE(PageError::Power, resolve(nullptr, nullptr, c, &out), c);

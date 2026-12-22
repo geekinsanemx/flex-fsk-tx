@@ -35,6 +35,7 @@ extern int mqtt_failed_cycles;
 extern unsigned long mqtt_next_retry_time;
 extern MQTTActivity mqtt_activity_log[10];
 extern int mqtt_activity_count;
+extern String mqtt_deferred_status_payload;
 
 extern const int MAX_CONNECTION_FAILURES;
 extern const uint8_t MQTT_MAX_REBOOTS;
@@ -48,6 +49,5 @@ void mqtt_loop();
 void save_mqtt_reboot_count();
 void load_mqtt_reboot_count();
 void mqtt_flush_deferred();
-bool mqtt_has_deferred();
 
 #endif // MQTT_H

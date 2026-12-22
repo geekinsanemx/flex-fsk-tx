@@ -18,6 +18,7 @@
 #include "../core/display.h"
 #include "../network/ntp_time.h"
 #include "../../include/boards/boards.h"
+#include "../protocol/page_arduino.h"
 
 CoreConfig core_config;
 DeviceSettings settings;
@@ -726,6 +727,22 @@ bool import_user_backup(const String& json_string, String& error_msg) {
     JsonObject cfg = doc["config"];
     CoreConfig temp_core_config = core_config;
     DeviceSettings temp_settings = settings;
+
+    PageParams restored_flex = page_params_defaults();
+    if (!cfg["flex"].isNull()) {
+        JsonObjectConst flex = cfg["flex"];
+        PageError flex_error = PageError::None;
+        if (flex["default_txpower"].isNull() && !page_power_valid(settings.default_txpower)) {
+            flex_error = PageError::Power;
+        } else {
+            flex_error = page_params_from_json(flex["default_capcode"], flex["default_frequency"],
+                                               flex["default_txpower"], restored_flex, &restored_flex);
+        }
+        if (flex_error != PageError::None) {
+            error_msg = String("Invalid FLEX settings in backup: ") + page_error_message(flex_error);
+            return false;
+        }
+    }
 #ifdef ENABLE_GSM
     GSMConfig temp_gsm = gsm_config;
 #endif
@@ -840,12 +857,9 @@ bool import_user_backup(const String& json_string, String& error_msg) {
 
     if (!cfg["flex"].isNull()) {
         JsonObject flex = cfg["flex"];
-        if (!flex["default_frequency"].isNull())
-            temp_settings.default_frequency = flex["default_frequency"];
-        if (!flex["default_capcode"].isNull())
-            temp_settings.default_capcode = strtoull(flex["default_capcode"].as<String>().c_str(), NULL, 10);
-        if (!flex["default_txpower"].isNull())
-            temp_settings.default_txpower = flex["default_txpower"];
+        temp_settings.default_capcode = restored_flex.capcode;
+        temp_settings.default_frequency = restored_flex.frequency_mhz;
+        temp_settings.default_txpower = restored_flex.power_dbm;
         if (!flex["frequency_correction_ppm"].isNull()) {
             float backup_freq_corr = flex["frequency_correction_ppm"];
             if (core_config.frequency_correction_ppm != 0.0) {

@@ -31,7 +31,6 @@
 #include "src/services/service_worker.h"
 #include "src/protocol/flex_protocol.h"
 #include "src/protocol/transmission.h"
-#include "src/protocol/delivery_arduino.h"
 #include "src/protocol/at_commands.h"
 #include "src/web/web_server.h"
 
@@ -372,7 +371,7 @@ void loop() {
     bool defer_background = at_staging &&
         ((unsigned long)(millis() - staging_since) < AT_STAGING_SUPPRESS_MAX_MS);
 
-    if (!guard_active && mqtt_has_deferred()) {
+    if (!guard_active && mqtt_deferred_status_payload.length() > 0) {
         mqtt_flush_deferred();
     }
 

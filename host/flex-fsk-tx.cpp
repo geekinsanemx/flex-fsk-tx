@@ -50,6 +50,7 @@
 
 // Project includes
 #include "../include/tinyflex/tinyflex.h"
+#include "../src/protocol/page.h"
 
 // =============================================================================
 // CONSTANTS AND CONFIGURATION
@@ -60,9 +61,6 @@
 #define DEFAULT_BAUDRATE  115200
 #define DEFAULT_FREQUENCY 916.0
 #define DEFAULT_POWER     2
-#define TX_POWER_MIN_DBM    2
-#define TX_POWER_PA_MAX_DBM 17
-#define TX_POWER_HIGH_DBM   20
 
 // AT Protocol constants
 #define AT_BUFFER_SIZE       1024
@@ -155,11 +153,6 @@ static const char *msg_errors[] = {
 // UTILITY FUNCTIONS
 // =============================================================================
 
-static int power_dbm_valid(int power)
-{
-    return (power >= TX_POWER_MIN_DBM && power <= TX_POWER_PA_MAX_DBM) || power == TX_POWER_HIGH_DBM;
-}
-
 /**
  * Safe string-to-int routine that takes into account:
  * - Overflow and Underflow
@@ -183,28 +176,6 @@ static int str2int(int *out, char *s)
 
     *out = l;
     return (0);
-}
-
-/**
- * @brief Safe string-to-uint64_t routine.
- */
-static int str2uint64(uint64_t *out, const char *s)
-{
-    char *end;
-    unsigned long ul;
-    const char *p = s;
-
-    if (p[0] == '\0')
-        return -1;
-
-    errno = 0;
-    ul = strtoull(p, &end, 10);
-
-    if (end == p || errno == ERANGE || *end != '\0' || ul > UINT64_MAX)
-        return -1;
-
-    *out = (uint64_t)ul;
-    return 0;
 }
 
 // =============================================================================
@@ -1127,8 +1098,8 @@ static int read_stdin_message(uint64_t *capcode_ptr, char *message_buf,
     }
     *colon_pos = '\0';
 
-    if (str2uint64(capcode_ptr, *line_ptr) < 0) {
-        fprintf(stderr, "Invalid capcode in input: '%s'\n", *line_ptr);
+    if (!page_parse_capcode(*line_ptr, capcode_ptr)) {
+        fprintf(stderr, "%s (input: '%s')\n", page_error_message(PageError::Capcode), *line_ptr);
         return 2;
     }
 
@@ -1324,20 +1295,25 @@ static void read_params(uint64_t *capcode, char *msg, int argc, char **argv,
                 usage(argv[0]);
             }
             break;
-        case 'f':
-            config->frequency = atof(optarg);
-            if (config->frequency <= 0) {
-                fprintf(stderr, "Invalid frequency: %s\n", optarg);
+        case 'f': {
+            float frequency_mhz = 0.0f;
+            if (!page_parse_frequency(optarg, &frequency_mhz)) {
+                fprintf(stderr, "%s (got: %s)\n", page_error_message(PageError::Frequency), optarg);
                 usage(argv[0]);
             }
+            config->frequency = frequency_mhz;
             break;
+        }
         case 'p':
-            if (str2int(&config->power, optarg) < 0 || !power_dbm_valid(config->power))
-            {
-                fprintf(stderr, "Invalid power: %s (valid: 2-17 or 20 dBm)\n", optarg);
+        {
+            int8_t power_dbm = 0;
+            if (!page_parse_power(optarg, &power_dbm)) {
+                fprintf(stderr, "%s (got: %s)\n", page_error_message(PageError::Power), optarg);
                 usage(argv[0]);
             }
+            config->power = power_dbm;
             break;
+        }
         case 'l':
             loop_enabled = 1;
             break;
@@ -1371,8 +1347,8 @@ static void read_params(uint64_t *capcode, char *msg, int argc, char **argv,
     /* Check remaining arguments */
     if (argc - non_opt_start == 2) {
         /* Normal mode: capcode and message */
-        if (str2uint64(capcode, argv[non_opt_start]) < 0) {
-            fprintf(stderr, "Invalid capcode: %s\n",
+        if (!page_parse_capcode(argv[non_opt_start], capcode)) {
+            fprintf(stderr, "%s (got: %s)\n", page_error_message(PageError::Capcode),
                 argv[non_opt_start]);
             usage(argv[0]);
         }
@@ -1639,120 +1615,6 @@ static int get_string_input(const char *prompt, char *buffer, size_t buffer_size
 }
 
 /**
- * @brief Get integer input from user with validation.
- */
-static int get_int_input(const char *prompt, int *value, int min_val, int max_val, int default_val)
-{
-    char buffer[64];
-    printf("%s (%d-%d) [%d]: ", prompt, min_val, max_val, default_val);
-    
-    if (fgets(buffer, sizeof(buffer), stdin) == NULL) {
-        return -1;
-    }
-    
-    if (strlen(buffer) <= 1) { // Just newline
-        *value = default_val;
-        return 0;
-    }
-    
-    int input = atoi(buffer);
-    if (input < min_val || input > max_val) {
-        printf("Error: Value must be between %d and %d\n", min_val, max_val);
-        return -1;
-    }
-    
-    *value = input;
-    return 0;
-}
-
-/**
- * @brief Get frequency input with automatic Hz to MHz conversion.
- */
-static int get_frequency_input(const char *prompt, double *value, double min_val, double max_val, double default_val)
-{
-    char buffer[64];
-    printf("%s (%.1f-%.1f MHz) [%.4f]: ", prompt, min_val, max_val, default_val);
-    
-    if (fgets(buffer, sizeof(buffer), stdin) == NULL) {
-        return -1;
-    }
-    
-    // Remove newline
-    size_t len = strlen(buffer);
-    if (len > 0 && buffer[len-1] == '\n') {
-        buffer[len-1] = '\0';
-    }
-    
-    // Use default if empty input
-    if (strlen(buffer) == 0) {
-        *value = default_val;
-        return 0;
-    }
-    
-    // Try to parse the input
-    double input_val = atof(buffer);
-    if (input_val == 0.0 && buffer[0] != '0') {
-        return -1; // Invalid input
-    }
-    
-    // Auto-convert Hz to MHz if value is very large (> 100,000)
-    if (input_val > 100000.0) {
-        input_val = input_val / 1000000.0;  // Convert Hz to MHz
-        printf("  (Converted from Hz to MHz: %.4f MHz)\n", input_val);
-    }
-    
-    // Validate range
-    if (input_val < min_val || input_val > max_val) {
-        return -1;
-    }
-    
-    *value = input_val;
-    return 0;
-}
-
-/**
- * @brief Get uint64_t input from user with validation.
- */
-static int get_uint64_input(const char *prompt, uint64_t *value, uint64_t min_val, uint64_t max_val, uint64_t default_val)
-{
-    char buffer[64];
-    printf("%s (%llu-%llu) [%llu]: ", prompt, (unsigned long long)min_val, (unsigned long long)max_val, (unsigned long long)default_val);
-    
-    if (fgets(buffer, sizeof(buffer), stdin) == NULL) {
-        return -1;
-    }
-    
-    // Remove newline
-    size_t len = strlen(buffer);
-    if (len > 0 && buffer[len-1] == '\n') {
-        buffer[len-1] = '\0';
-    }
-    
-    // Use default if empty input
-    if (strlen(buffer) == 0) {
-        *value = default_val;
-        return 0;
-    }
-    
-    // Try to parse the input
-    char *endptr;
-    unsigned long long input_val = strtoull(buffer, &endptr, 10);
-    if (*endptr != '\0') {
-        return -1; // Invalid input
-    }
-    
-    // Validate range
-    if (input_val < min_val || input_val > max_val) {
-        return -1;
-    }
-    
-    *value = (uint64_t)input_val;
-    return 0;
-}
-
-
-
-/**
  * @brief Collect WiFi configuration from user.
  */
 static void collect_wifi_configuration(void)
@@ -1806,24 +1668,34 @@ static void collect_default_configuration(void)
     printf("\n--- Default FLEX Settings Configuration ---\n");
     printf("These settings will be stored in EEPROM as defaults for new transmissions.\n");
     
-    // Default capcode
-    uint64_t capcode_default = (device_cfg.default_capcode > 0) ? device_cfg.default_capcode : 1234567;
-    while (get_uint64_input("Default Capcode", &device_cfg.default_capcode, 1, 4294967295ULL, capcode_default) < 0) {
-        printf("Please enter a valid capcode (1-4294967295).\n");
+    char input[64];
+    char default_text[32];
+
+    uint64_t capcode = 0;
+    snprintf(default_text, sizeof(default_text), "%llu",
+             (unsigned long long)((device_cfg.default_capcode > 0) ? device_cfg.default_capcode : 1234567));
+    while (get_string_input("Default Capcode", input, sizeof(input), default_text) < 0 ||
+           !page_parse_capcode(input, &capcode)) {
+        printf("%s\n", page_error_message(PageError::Capcode));
     }
-    
-    // Default frequency  
-    double freq_default = (device_cfg.default_frequency > 0) ? device_cfg.default_frequency : 929.6625;
-    while (get_frequency_input("Default Frequency (MHz or Hz)", &device_cfg.default_frequency, 400.0, 1000.0, freq_default) < 0) {
-        printf("Please enter a valid frequency (400-1000 MHz or 400000000-1000000000 Hz).\n");
+    device_cfg.default_capcode = capcode;
+
+    float frequency_mhz = 0.0f;
+    snprintf(default_text, sizeof(default_text), "%.4f",
+             (device_cfg.default_frequency > 0) ? device_cfg.default_frequency : 929.6625);
+    while (get_string_input("Default Frequency (MHz, or Hz above 1000)", input, sizeof(input), default_text) < 0 ||
+           !page_parse_frequency(input, &frequency_mhz)) {
+        printf("%s\n", page_error_message(PageError::Frequency));
     }
-    
-    // Default power
-    int power_default = (device_cfg.default_power != 0) ? device_cfg.default_power : 2;
-    while (get_int_input("Default TX Power (dBm)", &device_cfg.default_power, TX_POWER_MIN_DBM, TX_POWER_HIGH_DBM, power_default) < 0 ||
-           !power_dbm_valid(device_cfg.default_power)) {
-        printf("Please enter a valid power level (2-17 or 20 dBm).\n");
+    device_cfg.default_frequency = frequency_mhz;
+
+    int8_t power_dbm = 0;
+    snprintf(default_text, sizeof(default_text), "%d", (device_cfg.default_power != 0) ? device_cfg.default_power : 2);
+    while (get_string_input("Default TX Power (dBm, 2-17 or 20)", input, sizeof(input), default_text) < 0 ||
+           !page_parse_power(input, &power_dbm)) {
+        printf("%s\n", page_error_message(PageError::Power));
     }
+    device_cfg.default_power = power_dbm;
     
     printf("✓ Default FLEX configuration collected.\n");
 }

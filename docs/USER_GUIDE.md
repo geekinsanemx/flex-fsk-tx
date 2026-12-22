@@ -446,9 +446,9 @@ curl -X POST http://192.168.1.100/api \
 **MQTT Bidirectional Messaging**:
 - Publish/subscribe to MQTT topics
 - Receive messages from MQTT broker and transmit via pager
-- Send pager transmission confirmations back to MQTT
+- Publish device status messages to the MQTT publish topic
 
-**MQTT message fields**: `message` is required. `capcode`, `frequency` and `power` are optional:
+**MQTT message fields**: `message` is required and must not be blank. `capcode`, `frequency` and `power` are optional:
 
 | Field | Missing, `null` or blank | Valid values |
 |-------|--------------------------|--------------|
@@ -463,37 +463,14 @@ decimals (no hexadecimal or exponent); JSON numbers are read by their value, and
 JSON integer or a decimal string. The same rejection applies when a field is missing and the device
 default it falls back to is outside these ranges.
 
-Optional delivery fields:
-
-| Field | Meaning |
-|-------|---------|
-| `id` | Message ID for tracking: up to 40 characters of `A-Z a-z 0-9 - _`. With a valid `id` the device reports delivery acks for it. The `id` does not filter messages: a message received twice is transmitted twice. A longer or invalid `id` is transmitted without acks |
-| `ts` | Unix time in seconds when the message was created; a decimal value is truncated to whole seconds. A `ts` that is not a number is rejected. When the device has valid time, a message older than 1 hour, or with a `ts` more than 5 minutes in the future or in milliseconds, is rejected; before the device has valid time a live message is accepted. Without `ts` the message is accepted |
-
-**Delivery acks**: for a message with a valid `id`, the device publishes one ack with its final result on
-its publish (status) topic:
-
-```json
-{"type":"delivery_ack","message_id":"<id>","status":"<status>","device":"<client id>","timestamp":1797326238,"reason":"<only for rejected or failed>"}
-```
-
-| `status` | When |
-|----------|------|
-| `transmitted` | Sent over the air |
-| `rejected` | Will not be sent: invalid field, missing message, invalid JSON, expired or invalid `ts`, or the message could not be encoded |
-| `failed` | Not sent this time: queue full or radio error |
-
-The device keeps one ack slot for every message its transmit queue can hold. An ack can still be lost
-if the ack buffer is full (for example many rejected messages while the connection is down), if the
-connection drops while it is published, or if the device restarts before publishing it; the message
-then stays unconfirmed on the server.
+Optional field: `id` identifies the message in the device log.
 
 **Recovery after being offline**: the device connects with a persistent MQTT session (clean session off)
 and subscribes with QoS 1, using its client ID (`MQTT Thing Name`) as the session identity. While a
 device is disconnected the broker keeps the QoS 1 messages for that client ID and delivers them when it
-reconnects, so every device recovers its own copy regardless of the other devices. On AWS IoT Core the
-session is kept for 1 hour by default. A message that the device received but did not transmit before a
-restart is not delivered again.
+reconnects; the device transmits every message it receives this way. Every device gets its own copy,
+regardless of the other devices. On AWS IoT Core the broker keeps a disconnected session for 1 hour by
+default (an account quota that can be raised up to 7 days); messages queued longer are discarded by AWS.
 
 **ChatGPT Scheduled Prompts**:
 - Schedule recurring ChatGPT queries
