@@ -1,0 +1,10 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Documentation placeholder credentials"
+regexes = [
+  '''^YOUR_USER:YOUR_PASSWORD$''',
+  '''^newuser:newpassword$''',
+  '''^admin:passw0rd$''',
+]
