@@ -135,7 +135,7 @@ The main page (`/`) is where you'll send most of your FLEX messages.
 
 3. **Frequency** (Required):
    - Transmission frequency in MHz
-   - Range: 400.0 to 1000.0 MHz
+   - Range: 400-525 or 862-1000 MHz
    - Common examples:
      - `931.9375` MHz (firmware default — `TX_FREQ_DEFAULT` in `config.h`)
      - `929.6625` MHz (US common)
@@ -143,7 +143,7 @@ The main page (`/`) is where you'll send most of your FLEX messages.
 
 4. **Power** (Required):
    - Transmit power in dBm
-   - Range: 0 to 20 dBm
+   - Range: 2-17 or 20 dBm
    - Recommended: 10 dBm for most applications
 
 5. **Mail Drop** (Optional):
@@ -177,7 +177,9 @@ Access via `/config` or click "Configuration" link.
 - **Default Frequency**: Default transmission frequency in MHz
 - **Default TX Power**: Default transmission power in dBm
 - **Default Capcode**: Default capcode for message transmission
-- **PPM Correction**: Frequency calibration in parts per million (-50.0 to +50.0, 0.02 precision)
+- **PPM Correction**: Frequency calibration in parts per million (-50.0 to +50.0, 0.02 precision). The
+  default frequency, IMAP account and ChatGPT prompt frequencies must stay within 400-525 or 862-1000 MHz
+  after the correction; a frequency or correction that would leave the band is rejected when saved
   - Used to compensate for crystal oscillator inaccuracy
   - Automatically applied to all frequency settings
   - Example: Set to 4.30 to correct 4kHz offset at 932MHz
@@ -252,9 +254,9 @@ page, not here (web-only, no AT command equivalent).
 - **RFC 3164 Format**: Standard syslog message format
 
 **System Settings**:
-- **Factory Reset**: Reset all settings to defaults (clears NVS and SPIFFS)
+- **Factory Reset**: Reset all settings to defaults (formats SPIFFS; the PPM calibration in NVS is kept)
 - **Restart Device**: Reboot the device
-- **Save Configuration**: Save current settings to NVS
+- **Save Configuration**: Save current settings to SPIFFS (and the PPM calibration to NVS)
 - **Backup/Restore**: Download/upload complete device configuration as JSON
 
 **System Alerts**:
@@ -409,9 +411,9 @@ curl -X POST http://192.168.1.100/api \
   -u admin:passw0rd \
   -H "Content-Type: application/json" \
   -d '{
-    "capcode": 1234567,
-    "frequency": 929.6625,
-    "power": 10,
+    "capcode": "1234567",
+    "frequency": "929.6625",
+    "power": "10",
     "message": "Hello from API"
   }'
 ```
@@ -446,21 +448,38 @@ curl -X POST http://192.168.1.100/api \
 **MQTT Bidirectional Messaging**:
 - Publish/subscribe to MQTT topics
 - Receive messages from MQTT broker and transmit via pager
-- Send pager transmission confirmations back to MQTT
+- Publish device status messages to the MQTT publish topic
 
-**MQTT message fields**: `message` is required. `capcode`, `frequency` and `power` are optional:
+**MQTT message fields**: `message` is required and must not be blank. `capcode`, `frequency` and `power` are optional:
 
 | Field | Missing, `null` or blank | Valid values |
 |-------|--------------------------|--------------|
-| `capcode` | Device default capcode | 1-1933312 or 2101249-4297068542 |
-| `frequency` | Device default frequency | 400-525 or 862-1000 MHz. A value above 1000 is read as Hz (`931937500` = 931.9375 MHz) |
-| `power` | Device default power | Whole dBm: 2-17 or 20 |
+| `capcode` | Device default capcode | Text (`"1234567"`): 1-1933312 or 2101249-4297068542 |
+| `frequency` | Device default frequency | Text, MHz with up to 4 decimals: 400-525 or 862-1000 (`"931.9375"`). A JSON number is rejected |
+| `power` | Device default power | Text (`"10"`): 2-17 or 20 dBm; a JSON number is rejected |
+| `mail_drop` | `false` | `true`/`false` or the text `"true"`/`"false"` |
 
-A field that is present but invalid rejects the whole message. Examples: `600` MHz, `18` dBm, or
-`10.5` dBm. The message is not queued. The device publishes the status
-`Message rejected: <reason>`, and a `failed` delivery ack when the payload has an `id`. Spaces
-around a value are ignored. The same rejection applies when a field is missing and the device
-default it falls back to is outside these ranges.
+A field that is present but invalid rejects the whole message. Examples: `600` MHz, `931937500`,
+`931.93751`, `18` dBm, `10.5` dBm or `20.0` dBm. The message is not queued and the device publishes
+the status `Message rejected: <reason>`. A value is accepted exactly as sent or rejected; nothing is
+converted: no Hz values, no rounding, no surrounding spaces, no leading zeros, no sign, no exponent or
+hexadecimal. The same rejection applies when a field is missing and the device default it falls back
+to is outside these ranges. On boot, each invalid stored FLEX default is replaced with its factory
+default (capcode 37137, 931.9375 MHz, 10 dBm) and logged; the valid ones are kept. The same applies to
+the capcode and frequency stored with each IMAP account and ChatGPT prompt, which fall back to the
+device defaults. A frequency stored as a number by an older firmware is invalid and is replaced this
+way, and so is a stored frequency that leaves the band after the PPM correction (an invalid stored
+correction becomes 0); check the FLEX tab after upgrading and save the frequency again if it was
+different.
+
+Optional field: `id` identifies the message in the device log.
+
+**Recovery after being offline**: the device connects with a persistent MQTT session (clean session off)
+and subscribes with QoS 1, using its client ID (`MQTT Thing Name`) as the session identity. While a
+device is disconnected the broker keeps the QoS 1 messages for that client ID and delivers them when it
+reconnects; the device transmits every message it receives this way. Every device gets its own copy,
+regardless of the other devices. On AWS IoT Core the broker keeps a disconnected session for 1 hour by
+default (an account quota that can be raised up to 7 days); messages queued longer are discarded by AWS.
 
 **ChatGPT Scheduled Prompts**:
 - Schedule recurring ChatGPT queries
@@ -580,7 +599,9 @@ web/REST-only (Grafana).
 2. Click "Download Backup" in Device Management section
 3. Save JSON file to secure location
 4. Backup includes: WiFi, FLEX settings, IMAP, MQTT, ChatGPT, Grafana, Syslog, System Alerts
-5. Restore accepts backup files up to 32 KB
+5. Restore accepts backup files up to 32 KB. The FLEX defaults are validated with the same rules as a
+   page: `default_frequency` must be text (`"931.9375"`), so a backup that stores it as a JSON number
+   is rejected
 
 **Via AT Commands** (partial — full backup/restore is web-interface only):
 ```bash
@@ -613,12 +634,12 @@ AT+DEVICE?        # Check overall device/network/API/Grafana status
 - Clearing IMAP/MQTT/ChatGPT settings
 
 **How to Reset**:
-1. **Via Web Interface**: Status page → Factory Reset button (clears NVS + SPIFFS)
+1. **Via Web Interface**: Status page → Factory Reset button (formats SPIFFS)
 2. **Via AT Commands**: Send `AT+FACTORYRESET`
 3. **Via Hardware**: Hold BOOT button for 30 seconds
 
 **What Gets Reset**:
-- All NVS settings (WiFi, FLEX, API)
+- All settings in SPIFFS (WiFi, FLEX, API); the PPM calibration in NVS is kept and used again
 - All SPIFFS files (IMAP, MQTT certificates, ChatGPT prompts)
 - Device returns to AP mode with MAC-based password
 - All integration settings cleared
@@ -670,7 +691,7 @@ After factory reset, repeat the initial WiFi setup process.
 **Messages not sending**:
 1. Verify all form fields are filled correctly
 2. Check capcode format (numeric only)
-3. Ensure frequency is within valid range (400-1000 MHz)
+3. Ensure frequency is within valid range (400-525 or 862-1000 MHz)
 4. Check antenna connection
 5. If frequency appears offset in SDR: Use PPM correction in Configuration page (0.02 precision)
 

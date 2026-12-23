@@ -7,6 +7,7 @@
 #include "../services/chatgpt.h"
 #include "../core/logging.h"
 #include "../core/storage.h"
+#include "../protocol/page_arduino.h"
 #include "../protocol/transmission.h"
 #include "../protocol/flex_protocol.h"
 #include "../network/ntp_time.h"
@@ -196,8 +197,15 @@ bool chatgpt_load_config() {
         String time_str = prompt["time"] | "08:00";
         sscanf(time_str.c_str(), "%hhu:%hhu", &p.hour, &p.minute);
 
-        p.capcode = prompt["capcode"] | settings.default_capcode;
-        p.frequency = prompt["frequency"] | settings.default_frequency;
+        PageParams target;
+        PageError target_error = page_params_stored(prompt["capcode"], prompt["frequency"], JsonVariantConst(),
+                                                    page_params_defaults(), settings.frequency_correction_ppm, &target);
+        if (target_error != PageError::None) {
+            logMessagef("CHATGPT: Prompt '%s' invalid stored value replaced with the device default - %s",
+                        p.name, page_error_message(target_error));
+        }
+        p.capcode = target.capcode;
+        p.frequency = target.frequency_mhz;
         p.mail_drop = prompt["mail_drop"] | false;
         p.enabled = prompt["enabled"] | true;
         p.retry_count = 0;
@@ -241,7 +249,7 @@ bool chatgpt_save_config() {
         prompt["time"] = time_str;
 
         prompt["capcode"] = p.capcode;
-        prompt["frequency"] = p.frequency;
+        page_json_set_frequency(prompt["frequency"].to<JsonVariant>(), p.frequency);
         prompt["mail_drop"] = p.mail_drop;
         prompt["enabled"] = p.enabled;
     }

@@ -18,9 +18,16 @@
 #include "../services/mqtt.h"
 #include "../services/imap.h"
 #include "../protocol/transmission.h"
+#include "../protocol/page_arduino.h"
 #include "../../include/boards/boards.h"
 #include <WiFi.h>
 #include <ArduinoJson.h>
+
+static String power_invalid_js(const char* variable) {
+    String v = variable;
+    return "!(Number.isInteger(" + v + ") && ((" + v + " >= " + String(BOARD_TX_POWER_MIN_DBM) + " && " + v + " <= " +
+           String(BOARD_TX_POWER_PA_MAX_DBM) + ") || " + v + " === " + String(BOARD_TX_POWER_HIGH_DBM) + "))";
+}
 
 // =============================================================================
 // FORWARD DECLARATIONS (file-local helpers)
@@ -580,8 +587,8 @@ void handle_configuration() {
                              "function validateConfigPower() {"
                              "  var p = document.getElementById('tx_power');"
                              "  if (!p) return;"
-                             "  var val = parseInt(p.value);"
-                             "  if (val < 0 || val > 20) {"
+                             "  var val = Number(p.value);"
+                             "  if (" + power_invalid_js("val") + ") {"
                              "    p.style.borderColor = '#e74c3c';"
                              "    p.style.backgroundColor = '#fdf2f2';"
                              "  } else {"
@@ -609,15 +616,6 @@ void handle_configuration() {
                              "      select.disabled = true;"
                              "    }"
                              "    "
-                             "    var txPowerEl = document.getElementById('tx_power');"
-                             "    if (txPowerEl) {"
-                             "      var p = parseInt(txPowerEl.value);"
-                             "      if (p < 0 || p > 20) {"
-                             "        e.preventDefault();"
-                             "        alert('TX Power must be between 0 and 20 dBm');"
-                             "        return false;"
-                             "      }"
-                             "    }"
                              "  });"
                              "}"
                              "</script>";
@@ -813,8 +811,25 @@ void handle_configuration() {
     webServer.sendContent("");
 }
 
+static void send_settings_error(PageError error) {
+    JsonDocument error_doc;
+    error_doc["success"] = false;
+    error_doc["error"] = page_error_message(error);
+    error_doc["message"] = page_error_message(error);
+    String error_body;
+    serializeJson(error_doc, error_body);
+    webServer.send(400, "application/json", error_body);
+}
+
 void handle_save_config() {
     reset_oled_timeout();
+
+    int8_t requested_power = 0;
+    bool power_requested = webServer.hasArg("tx_power") && !page_is_blank(webServer.arg("tx_power").c_str());
+    if (power_requested && !page_parse_power(webServer.arg("tx_power").c_str(), &requested_power)) {
+        send_settings_error(PageError::Power);
+        return;
+    }
 
     bool need_restart = true;
     CoreConfig old_core_config = core_config;
@@ -980,15 +995,12 @@ void handle_save_config() {
     }
 
 
-    if (webServer.hasArg("tx_power")) {
-        float power = webServer.arg("tx_power").toFloat();
-        if (power >= 0.0 && power <= 20.0) {
-            settings.default_txpower = power;
-            tx_power_pending = settings.default_txpower;
-            tx_power_change_pending = true;
-            if (tx_task_handle != NULL) {
-                xTaskNotifyGive(tx_task_handle);
-            }
+    if (power_requested) {
+        settings.default_txpower = requested_power;
+        tx_power_pending = settings.default_txpower;
+        tx_power_change_pending = true;
+        if (tx_task_handle != NULL) {
+            xTaskNotifyGive(tx_task_handle);
         }
     }
 
@@ -1110,22 +1122,22 @@ void handle_flex_config() {
             "<div class='form-section' style='margin: 0; border: 2px solid var(--theme-border); border-radius: 8px; padding: 20px; background-color: var(--theme-card);'>"
             "<h4 style='margin-top: 0; color: var(--theme-text); display: flex; align-items: center; gap: 8px; font-size: 1.1em;'>📡 Frequency</h4>"
             "<label for='default_frequency' style='display: block; margin-bottom: 8px; font-weight: 500; color: var(--theme-text);'>Default Frequency (MHz):</label>"
-            "<input type='number' id='default_frequency' name='default_frequency' step='0.0001' value='" + String(settings.default_frequency, 4) + "' min='400' max='1000' style='width:100%;padding:12px 16px;border:2px solid var(--theme-border);border-radius:8px;font-size:16px;box-sizing:border-box;background-color:var(--theme-input);color:var(--theme-text);transition:all 0.3s ease;'>"
-            "<small style='color: var(--theme-secondary); display: block; margin-top: 5px;'>Range: 400.0000 - 1000.0000 MHz</small>"
+            "<input type='number' id='default_frequency' name='default_frequency' step='0.0001' value='" + String(settings.default_frequency, 4) + "' min='" + String((int)BOARD_RF_BANDS[0].min_mhz) + "' max='" + String((int)BOARD_RF_BANDS[1].max_mhz) + "' style='width:100%;padding:12px 16px;border:2px solid var(--theme-border);border-radius:8px;font-size:16px;box-sizing:border-box;background-color:var(--theme-input);color:var(--theme-text);transition:all 0.3s ease;'>"
+            "<small style='color: var(--theme-secondary); display: block; margin-top: 5px;'>Range: 400-525 or 862-1000 MHz</small>"
             "</div>"
 
             "<div class='form-section' style='margin: 0; border: 2px solid var(--theme-border); border-radius: 8px; padding: 20px; background-color: var(--theme-card);'>"
             "<h4 style='margin-top: 0; color: var(--theme-text); display: flex; align-items: center; gap: 8px; font-size: 1.1em;'>⚡ TX Power</h4>"
             "<label for='tx_power' style='display: block; margin-bottom: 8px; font-weight: 500; color: var(--theme-text);'>Default TX Power (dBm):</label>"
-            "<input type='number' id='tx_power' name='tx_power' value='" + String((int)settings.default_txpower) + "' min='2' max='20' style='width:100%;padding:12px 16px;border:2px solid var(--theme-border);border-radius:8px;font-size:16px;box-sizing:border-box;background-color:var(--theme-input);color:var(--theme-text);transition:all 0.3s ease;'>"
-            "<small style='color: var(--theme-secondary); display: block; margin-top: 5px;'>Range: 2 - 20 dBm (hardware minimum)</small>"
+            "<input type='number' id='tx_power' name='tx_power' value='" + String((int)settings.default_txpower) + "' min='" + String(BOARD_TX_POWER_MIN_DBM) + "' max='" + String(BOARD_TX_POWER_HIGH_DBM) + "' step='1' style='width:100%;padding:12px 16px;border:2px solid var(--theme-border);border-radius:8px;font-size:16px;box-sizing:border-box;background-color:var(--theme-input);color:var(--theme-text);transition:all 0.3s ease;'>"
+            "<small style='color: var(--theme-secondary); display: block; margin-top: 5px;'>Range: 2-17 or 20 dBm</small>"
             "</div>"
 
             "<div class='form-section' style='margin: 0; border: 2px solid var(--theme-border); border-radius: 8px; padding: 20px; background-color: var(--theme-card);'>"
             "<h4 style='margin-top: 0; color: var(--theme-text); display: flex; align-items: center; gap: 8px; font-size: 1.1em;'>🎯 Capcode</h4>"
             "<label for='default_capcode' style='display: block; margin-bottom: 8px; font-weight: 500; color: var(--theme-text);'>Default Capcode:</label>"
-            "<input type='number' id='default_capcode' name='default_capcode' value='" + String(settings.default_capcode) + "' min='1' max='4291000000' style='width:100%;padding:12px 16px;border:2px solid var(--theme-border);border-radius:8px;font-size:16px;box-sizing:border-box;background-color:var(--theme-input);color:var(--theme-text);transition:all 0.3s ease;'>"
-            "<small style='color: var(--theme-secondary); display: block; margin-top: 5px;'>Valid ranges:<br>1-1933312, 1998849-2031614, 2101249-4291000000</small>"
+            "<input type='number' id='default_capcode' name='default_capcode' value='" + String(settings.default_capcode) + "' min='1' max='" + String(PAGE_CAPCODE_LONG_MAX) + "' style='width:100%;padding:12px 16px;border:2px solid var(--theme-border);border-radius:8px;font-size:16px;box-sizing:border-box;background-color:var(--theme-input);color:var(--theme-text);transition:all 0.3s ease;'>"
+            "<small style='color: var(--theme-secondary); display: block; margin-top: 5px;'>Valid ranges:<br>1-1933312, 2101249-4297068542</small>"
             "</div>"
 
             "<div class='form-section' style='margin: 0; border: 2px solid var(--theme-border); border-radius: 8px; padding: 20px; background-color: var(--theme-card);'>"
@@ -1194,8 +1206,8 @@ void handle_flex_config() {
             "function validateFlexPower() {"
             "  var p = document.getElementById('tx_power');"
             "  if (!p) return;"
-            "  var val = parseInt(p.value);"
-            "  if (val < 0 || val > 20) {"
+            "  var val = Number(p.value);"
+            "  if (" + power_invalid_js("val") + ") {"
             "    p.style.borderColor = '#e74c3c';"
             "    p.style.backgroundColor = '#fdf2f2';"
             "  } else {"
@@ -1334,30 +1346,29 @@ void handle_save_flex() {
     CoreConfig old_core_config = core_config;
     DeviceSettings old_settings = settings;
 
-    if (webServer.hasArg("default_frequency")) {
-        float frequency = webServer.arg("default_frequency").toFloat();
-        if (frequency >= 400.0 && frequency <= 1000.0) {
-            settings.default_frequency = frequency;
-        }
+    String frequency_arg = webServer.arg("default_frequency");
+    String power_arg = webServer.arg("tx_power");
+    String capcode_arg = webServer.arg("default_capcode");
+    PageInput input = {capcode_arg.c_str(), frequency_arg.c_str(), power_arg.c_str()};
+    String ppm_arg = webServer.arg("frequency_correction_ppm");
+    float ppm = settings.frequency_correction_ppm;
+    PageError page_error = PageError::None;
+    if (!page_is_blank(ppm_arg.c_str()) && !page_parse_ppm(ppm_arg.c_str(), &ppm)) {
+        page_error = PageError::Correction;
+    }
+    PageParams resolved;
+    if (page_error == PageError::None) {
+        page_error = page_params_resolve(input, page_params_defaults(), ppm, &resolved);
+    }
+    if (page_error != PageError::None) {
+        send_settings_error(page_error);
+        return;
     }
 
-    if (webServer.hasArg("tx_power")) {
-        int power = webServer.arg("tx_power").toInt();
-        if (power >= 2 && power <= 20) {
-            settings.default_txpower = (int8_t)power;
-        }
-    }
-
-    if (webServer.hasArg("default_capcode")) {
-        settings.default_capcode = strtoull(webServer.arg("default_capcode").c_str(), NULL, 10);
-    }
-
-    if (webServer.hasArg("frequency_correction_ppm")) {
-        float ppm = webServer.arg("frequency_correction_ppm").toFloat();
-        if (ppm >= -50.0 && ppm <= 50.0) {
-            settings.frequency_correction_ppm = ppm;
-        }
-    }
+    settings.default_frequency = resolved.frequency_mhz;
+    settings.default_txpower = resolved.power_dbm;
+    settings.default_capcode = resolved.capcode;
+    settings.frequency_correction_ppm = ppm;
 
     if (webServer.hasArg("enable_rf_amplifier")) {
         settings.enable_rf_amplifier = (webServer.arg("enable_rf_amplifier") == "1");
@@ -1909,8 +1920,8 @@ void handle_imap_config() {
                 "<div style='margin-bottom: 16px;'>"
                 "<h4 style='color: var(--theme-accent); margin: 0 0 10px 0; font-size: 0.95em;'>📻 FLEX Settings</h4>"
                 "<div style='display: grid; grid-template-columns: 100px 120px 80px; justify-content: space-between; align-items: end;'>"
-                "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Capcode:</label><input type='number' id='edit_capcode_" + String(i) + "' min='1' max='4291000000' value='" + String(account.capcode) + "' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'></div>"
-                "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Frequency (MHz):</label><input type='number' id='edit_frequency_" + String(i) + "' step='0.0001' min='400' max='1000' value='" + String(account.frequency, 4) + "' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'></div>"
+                "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Capcode:</label><input type='number' id='edit_capcode_" + String(i) + "' min='1' max='" + String(PAGE_CAPCODE_LONG_MAX) + "' value='" + String(account.capcode) + "' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'></div>"
+                "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Frequency (MHz):</label><input type='number' id='edit_frequency_" + String(i) + "' step='0.0001' min='" + String((int)BOARD_RF_BANDS[0].min_mhz) + "' max='" + String((int)BOARD_RF_BANDS[1].max_mhz) + "' value='" + String(account.frequency, 4) + "' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'></div>"
                 "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Mail Drop:</label><select id='edit_mail_drop_" + String(i) + "' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'><option value='0'" + String(!account.mail_drop ? " selected" : "") + ">No</option><option value='1'" + String(account.mail_drop ? " selected" : "") + ">Yes</option></select></div>"
                 "</div>"
                 "</div>"
@@ -1957,8 +1968,8 @@ void handle_imap_config() {
                 "<div style='margin-bottom: 16px;'>"
                 "<h4 style='color: var(--theme-accent); margin: 0 0 10px 0; font-size: 0.95em;'>📻 FLEX Settings</h4>"
                 "<div style='display: grid; grid-template-columns: 100px 120px 80px; justify-content: space-between; align-items: end;'>"
-                "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Capcode:</label><input type='number' id='add_capcode' value='" + String(settings.default_capcode) + "' min='1' max='4291000000' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'></div>"
-                "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Frequency (MHz):</label><input type='number' id='add_frequency' value='" + String(settings.default_frequency, 4) + "' step='0.0001' min='400' max='1000' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'></div>"
+                "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Capcode:</label><input type='number' id='add_capcode' value='" + String(settings.default_capcode) + "' min='1' max='" + String(PAGE_CAPCODE_LONG_MAX) + "' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'></div>"
+                "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Frequency (MHz):</label><input type='number' id='add_frequency' value='" + String(settings.default_frequency, 4) + "' step='0.0001' min='" + String((int)BOARD_RF_BANDS[0].min_mhz) + "' max='" + String((int)BOARD_RF_BANDS[1].max_mhz) + "' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'></div>"
                 "<div><label style='display: block; margin-bottom: 5px; font-weight: 500; font-size: 0.9em;'>Mail Drop:</label><select id='add_mail_drop' style='width: 100%; padding: 8px 10px; border: 1px solid var(--theme-border); border-radius: 6px; background-color: var(--theme-background); color: var(--theme-text); font-size: 0.9em; box-sizing: border-box;'><option value='0'>No</option><option value='1' selected>Yes</option></select></div>"
                 "</div>"
                 "</div>"
@@ -2046,8 +2057,8 @@ void handle_imap_config() {
             "    username: document.getElementById('add_username').value,"
             "    password: document.getElementById('add_password').value,"
             "    check_interval_min: parseInt(document.getElementById('add_check_interval').value),"
-            "    capcode: parseInt(document.getElementById('add_capcode').value),"
-            "    frequency: parseFloat(document.getElementById('add_frequency').value),"
+            "    capcode: document.getElementById('add_capcode').value,"
+            "    frequency: document.getElementById('add_frequency').value,"
             "    mail_drop: document.getElementById('add_mail_drop').value === '1'"
             "  };"
             "  "
@@ -2143,8 +2154,8 @@ void handle_imap_config() {
             "    username: document.getElementById('edit_username_' + index).value,"
             "    password: passwordValue,"
             "    check_interval_min: parseInt(document.getElementById('edit_check_interval_' + index).value),"
-            "    capcode: parseInt(document.getElementById('edit_capcode_' + index).value),"
-            "    frequency: parseFloat(document.getElementById('edit_frequency_' + index).value),"
+            "    capcode: document.getElementById('edit_capcode_' + index).value,"
+            "    frequency: document.getElementById('edit_frequency_' + index).value,"
             "    mail_drop: document.getElementById('edit_mail_drop_' + index).value === '1'"
             "  };"
             "  "
@@ -2198,11 +2209,21 @@ void handle_imap_toggle() {
     }
 }
 
+static void send_imap_page_error(PageError error) {
+    JsonDocument error_doc;
+    error_doc["success"] = false;
+    error_doc["error"] = page_error_message(error);
+    String error_body;
+    serializeJson(error_doc, error_body);
+    webServer.send(400, "application/json", error_body);
+}
+
 void handle_imap_add() {
     reset_oled_timeout();
 
     JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, webServer.arg("plain"));
+    String body = webServer.arg("plain");
+    DeserializationError error = page_json_parse(doc, body.c_str(), body.length());
 
     if (error) {
         webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Invalid JSON\"}");
@@ -2216,12 +2237,20 @@ void handle_imap_add() {
     String username = doc["username"] | "";
     String password = doc["password"] | "";
     uint16_t check_interval_min = doc["check_interval_min"] | IMAP_MIN_CHECK_INTERVAL;
-    uint64_t capcode = doc["capcode"] | settings.default_capcode;
-    float frequency = doc["frequency"] | settings.default_frequency;
-    bool mail_drop = doc["mail_drop"] | false;
+    bool mail_drop = false;
+    PageParams target;
+    PageError page_error = page_params_from_json(doc["capcode"], doc["frequency"], JsonVariantConst(),
+                                                 page_params_defaults(), settings.frequency_correction_ppm, &target);
+    if (page_error == PageError::None && !page_json_mail_drop(doc["mail_drop"], &mail_drop)) {
+        page_error = PageError::MailDrop;
+    }
+    if (page_error != PageError::None) {
+        send_imap_page_error(page_error);
+        return;
+    }
 
     if (add_imap_account(name, server, port, use_ssl, username, password,
-                         check_interval_min, capcode, frequency, mail_drop)) {
+                         check_interval_min, target.capcode, target.frequency_mhz, mail_drop)) {
             imap_failed_cycles = 0;
         logMessage("IMAP: Suspension flags reset due to configuration change");
 
@@ -2301,7 +2330,7 @@ void handle_imap_account_data() {
     doc["username"] = account.username;
     doc["check_interval_min"] = account.check_interval_min;
     doc["capcode"] = account.capcode;
-    doc["frequency"] = account.frequency;
+    page_json_set_frequency(doc["frequency"].to<JsonVariant>(), account.frequency);
     doc["mail_drop"] = account.mail_drop;
 
     String json;
@@ -2323,12 +2352,28 @@ void handle_imap_update() {
     String body = webServer.arg("plain");
     JsonDocument doc;
 
-    if (deserializeJson(doc, body)) {
+    if (page_json_parse(doc, body.c_str(), body.length())) {
         webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Invalid JSON\"}");
         return;
     }
 
     IMAPAccount &account = imap_config.accounts[index];
+
+    PageParams current = page_params_defaults();
+    current.capcode = account.capcode;
+    current.frequency_mhz = account.frequency;
+    PageParams target;
+    PageError page_error = page_params_from_json(doc["capcode"], doc["frequency"], JsonVariantConst(), current,
+                                                 settings.frequency_correction_ppm, &target);
+    bool mail_drop = account.mail_drop;
+    if (page_error == PageError::None && page_json_present(doc["mail_drop"]) &&
+        !page_json_mail_drop(doc["mail_drop"], &mail_drop)) {
+        page_error = PageError::MailDrop;
+    }
+    if (page_error != PageError::None) {
+        send_imap_page_error(page_error);
+        return;
+    }
 
     if (!doc["name"].isNull()) strlcpy(account.name, doc["name"] | "", sizeof(account.name));
     if (!doc["server"].isNull()) strlcpy(account.server, doc["server"] | "", sizeof(account.server));
@@ -2337,9 +2382,9 @@ void handle_imap_update() {
     if (!doc["username"].isNull()) strlcpy(account.username, doc["username"] | "", sizeof(account.username));
     if (!doc["password"].isNull() && doc["password"].as<const char*>() && strlen(doc["password"]) > 0) strlcpy(account.password, doc["password"] | "", sizeof(account.password));
     if (!doc["check_interval_min"].isNull()) account.check_interval_min = doc["check_interval_min"];
-    if (!doc["capcode"].isNull()) account.capcode = doc["capcode"];
-    if (!doc["frequency"].isNull()) account.frequency = doc["frequency"];
-    if (!doc["mail_drop"].isNull()) account.mail_drop = doc["mail_drop"];
+    account.capcode = target.capcode;
+    account.frequency = target.frequency_mhz;
+    account.mail_drop = mail_drop;
 
     account.failed_check_cycles = 0;
     account.suspended = false;
@@ -2526,12 +2571,12 @@ void handle_api_config() {
             "<textarea readonly style='width:100%;height:204px;padding:15px;border:2px solid var(--theme-border);border-radius:8px;font-family:monospace;font-size:13px;box-sizing:border-box;background-color:var(--theme-input);color:var(--theme-text);resize:vertical;'>"
             "{\n"
             "  \"message\": \"Hello World\",\n"
-            "  \"capcode\": 1234567,\n"
-            "  \"frequency\": 931.9375,\n"
-            "  \"power\": 10,\n"
+            "  \"capcode\": \"1234567\",\n"
+            "  \"frequency\": \"931.9375\",\n"
+            "  \"power\": \"10\",\n"
             "  \"mail_drop\": false\n"
             "}\n\n"
-            "Note: All optional fields support both numeric and string formats\n"
+            "Note: capcode, frequency and power are text; numbers are rejected\n"
             "Missing fields use FLEX configuration defaults"
             "</textarea>";
 
@@ -2547,7 +2592,7 @@ void handle_api_config() {
             "     http://" + WiFi.localIP().toString() + "/api \\\n"
             "     -d '{\n"
             "       \"message\": \"Hello World\",\n"
-            "       \"capcode\": 1234567\n"
+            "       \"capcode\": \"1234567\"\n"
             "     }'"
             "</textarea>";
 
@@ -2563,7 +2608,7 @@ void handle_api_config() {
             "{\n"
             "  \"status\": \"queued\",\n"
             "  \"message\": \"Message queued\",\n"
-            "  \"frequency\": 931.9375,\n"
+            "  \"frequency\": \"931.9375\",\n"
             "  \"power\": 10,\n"
             "  \"capcode\": 1234567,\n"
             "  \"text\": \"Hello World\",\n"
@@ -2595,8 +2640,8 @@ void handle_api_config() {
             "<ul style='margin:0;padding-left:20px;line-height:1.8;'>"
             "<li><strong>Queue System:</strong> Messages are queued for sequential transmission</li>"
             "<li><strong>Auto-Truncation:</strong> Messages longer than 248 characters are automatically truncated</li>"
-            "<li><strong>Dual Type Support:</strong> All fields accept both numeric and string values</li>"
-            "<li><strong>Frequency Conversion:</strong> Supports both MHz (931.9375) and Hz (931937500) formats</li>"
+            "<li><strong>Field Types:</strong> capcode, frequency and power must be text (\"1234567\", \"931.9375\", \"10\"); JSON numbers are rejected</li>"
+            "<li><strong>Exact Values:</strong> Values are accepted exactly as sent or rejected; no Hz values, no rounding, no spaces</li>"
             "<li><strong>Default Values:</strong> Missing optional fields use FLEX configuration defaults</li>"
             "<li><strong>EMR Support:</strong> Messages benefit from Emergency Message Resynchronization</li>"
             "<li><strong>HTTP Basic Auth:</strong> Same credentials for all API endpoints</li>"

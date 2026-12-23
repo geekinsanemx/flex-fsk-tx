@@ -13,6 +13,8 @@
 #include "../core/utils.h"
 #include "../protocol/flex_protocol.h"
 #include "../protocol/transmission.h"
+#include "../protocol/page_arduino.h"
+#include "../../include/boards/boards.h"
 #include "../network/network.h"
 #include "../network/wifi.h"
 #include "../network/gsm.h"
@@ -546,15 +548,15 @@ void handle_root() {
             "<div class='form-row'>"
             "<div class='form-group form-col'>"
             "<label for='capcode'>🎯 Capcode:</label>"
-            "<input type='number' id='capcode' name='capcode' value='" + String(settings.default_capcode) + "' min='1' max='4291000000' required>"
+            "<input type='number' id='capcode' name='capcode' value='" + String(settings.default_capcode) + "' min='1' max='" + String(PAGE_CAPCODE_LONG_MAX) + "' required>"
             "</div>"
             "<div class='form-group form-col'>"
             "<label for='frequency'>📻 Frequency (MHz):</label>"
-            "<input type='number' id='frequency' name='frequency' value='" + String(settings.default_frequency, 4) + "' min='400' max='1000' step='0.0001' required>"
+            "<input type='number' id='frequency' name='frequency' value='" + String(settings.default_frequency, 4) + "' min='" + String((int)BOARD_RF_BANDS[0].min_mhz) + "' max='" + String((int)BOARD_RF_BANDS[1].max_mhz) + "' step='0.0001' required>"
             "</div>"
             "<div class='form-group form-col'>"
             "<label for='power'>⚡ TX Power (dBm):</label>"
-            "<input type='number' id='power' name='power' value='" + String(settings.default_txpower) + "' min='0' max='20' required>"
+            "<input type='number' id='power' name='power' value='" + String((int)settings.default_txpower) + "' min='" + String(BOARD_TX_POWER_MIN_DBM) + "' max='" + String(BOARD_TX_POWER_HIGH_DBM) + "' step='1' required>"
             "</div>"
             "</div>"
 
@@ -626,7 +628,7 @@ void handle_root() {
             "  "
             "  var form = document.getElementById('send-form');"
             "  var formData = new FormData(form);"
-            "  if (isMailDrop) formData.append('mail_drop', '1');"
+            "  if (isMailDrop) formData.append('mail_drop', 'true');"
             "  "
             "  fetch('/send', {"
             "    method: 'POST',"
@@ -664,26 +666,32 @@ void handle_send_message() {
         return;
     }
 
-    float frequency = webServer.arg("frequency").toFloat();
-    int power = webServer.arg("power").toInt();
-    uint64_t capcode = strtoull(webServer.arg("capcode").c_str(), NULL, 10);
+    String capcode_arg = webServer.arg("capcode");
+    String frequency_arg = webServer.arg("frequency");
+    String power_arg = webServer.arg("power");
+    String mail_drop_arg = webServer.arg("mail_drop");
     String message = webServer.arg("message");
-    bool mail_drop = webServer.hasArg("mail_drop");
-
-    if (frequency < 400.0 || frequency > 1000.0) {
-        webServer.send(400, "application/json", "{\"success\":false,\"message\":\"Frequency must be between 400.0 and 1000.0 MHz\"}");
+    PageInput input = {capcode_arg.c_str(), frequency_arg.c_str(), power_arg.c_str()};
+    PageParams resolved;
+    PageError page_error = page_params_resolve(input, page_params_defaults(), settings.frequency_correction_ppm, &resolved);
+    bool mail_drop = false;
+    if (page_error == PageError::None &&
+        !page_parse_mail_drop(webServer.hasArg("mail_drop") ? mail_drop_arg.c_str() : nullptr, &mail_drop)) {
+        page_error = PageError::MailDrop;
+    }
+    if (page_error != PageError::None || page_is_blank(message.c_str())) {
+        JsonDocument error_doc;
+        error_doc["success"] = false;
+        error_doc["message"] = page_error != PageError::None ? page_error_message(page_error) : PAGE_MESSAGE_ERROR;
+        String error_body;
+        serializeJson(error_doc, error_body);
+        webServer.send(400, "application/json", error_body);
         return;
     }
 
-    if (power < 0 || power > 20) {
-        webServer.send(400, "application/json", "{\"success\":false,\"message\":\"TX Power must be between 0 and 20 dBm\"}");
-        return;
-    }
-
-    if (!validate_flex_capcode(capcode)) {
-        webServer.send(400, "application/json", "{\"success\":false,\"message\":\"Invalid FLEX capcode. Valid ranges: 1-1933312, 1998849-2031614, 2101249-4291000000\"}");
-        return;
-    }
+    float frequency = resolved.frequency_mhz;
+    int power = (int)resolved.power_dbm;
+    uint64_t capcode = resolved.capcode;
 
     bool message_was_truncated = false;
     if (message.length() > MAX_FLEX_MESSAGE_LENGTH) {

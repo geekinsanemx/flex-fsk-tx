@@ -28,7 +28,7 @@ struct DeviceSettings {
     bool enable_power_disconnect_alert;
     float default_frequency;
     uint64_t default_capcode;
-    float default_txpower;
+    int8_t default_txpower;
     float frequency_correction_ppm;
     bool api_enabled;
     uint16_t http_port;

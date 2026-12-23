@@ -16,11 +16,33 @@
 #include "../services/mqtt.h"
 #include "../services/imap.h"
 #include "../services/chatgpt.h"
-#include "../protocol/flex_protocol.h"
+#include "../protocol/page_arduino.h"
+#include "../../include/boards/boards.h"
 #include <WiFi.h>
 #include <ArduinoJson.h>
 
 #ifdef ENABLE_CHATGPT
+
+static bool resolve_prompt_target(const JsonDocument& doc, uint64_t* capcode, float* frequency, bool* mail_drop) {
+    PageParams resolved;
+    PageError page_error = page_params_from_json(doc["capcode"], doc["frequency"], JsonVariantConst(),
+                                                 page_params_defaults(), settings.frequency_correction_ppm, &resolved);
+    if (page_error == PageError::None && !page_json_mail_drop(doc["mail_drop"], mail_drop)) {
+        page_error = PageError::MailDrop;
+    }
+    if (page_error != PageError::None) {
+        JsonDocument error_doc;
+        error_doc["success"] = false;
+        error_doc["error"] = page_error_message(page_error);
+        String error_body;
+        serializeJson(error_doc, error_body);
+        webServer.send(400, "application/json", error_body);
+        return false;
+    }
+    *capcode = resolved.capcode;
+    *frequency = resolved.frequency_mhz;
+    return true;
+}
 
 static int chatgpt_prompt_index_from_path() {
     String arg = webServer.pathArg(0);
@@ -240,11 +262,11 @@ void handle_chatgpt() {
              "</div>"
              "<div class='form-group' style='flex: 1;'>"
              "<label for='new-prompt-capcode'>Capcode:</label>"
-             "<input type='number' id='new-prompt-capcode' min='1' max='4291000000' value='" + String(settings.default_capcode) + "' style='width: 100%; padding: 8px; border: 1px solid var(--theme-border); border-radius: 6px;'>"
+             "<input type='number' id='new-prompt-capcode' min='1' max='" + String(PAGE_CAPCODE_LONG_MAX) + "' value='" + String(settings.default_capcode) + "' style='width: 100%; padding: 8px; border: 1px solid var(--theme-border); border-radius: 6px;'>"
              "</div>"
              "<div class='form-group' style='flex: 1;'>"
              "<label for='new-prompt-frequency'>Frequency (MHz):</label>"
-             "<input type='number' id='new-prompt-frequency' step='0.0001' min='400' max='1000' value='" + String(settings.default_frequency, 4) + "' style='width: 100%; padding: 8px; border: 1px solid var(--theme-border); border-radius: 6px;'>"
+             "<input type='number' id='new-prompt-frequency' step='0.0001' min='" + String((int)BOARD_RF_BANDS[0].min_mhz) + "' max='" + String((int)BOARD_RF_BANDS[1].max_mhz) + "' value='" + String(settings.default_frequency, 4) + "' style='width: 100%; padding: 8px; border: 1px solid var(--theme-border); border-radius: 6px;'>"
              "</div>"
              "</div>"
              "<div style='display: flex; gap: 15px;'>"
@@ -353,7 +375,6 @@ void handle_chatgpt() {
             "  if (!/^[A-Za-z0-9._:-]{0,63}$/.test(model)) { alert('Model name may only contain letters, digits and . _ : - (max 63 chars)'); return; }"
             "  if (!time) { alert('Please select a time'); return; }"
             "  if (!capcode || capcode < 1) { alert('Please enter a valid capcode'); return; }"
-            "  if (!frequency || frequency < 400 || frequency > 1000) { alert('Please enter frequency between 400-1000 MHz'); return; }"
             "  "
             "  let dayMask = 0;"
             "  document.querySelectorAll('#new-prompt-form input[type=\\\"checkbox\\\"][id^=\\\"day-\\\"]:checked').forEach(cb => {"
@@ -366,8 +387,8 @@ void handle_chatgpt() {
             "    model: model,"
             "    days: dayMask,"
             "    time: time,"
-            "    capcode: parseInt(capcode),"
-            "    frequency: parseFloat(frequency),"
+            "    capcode: capcode,"
+            "    frequency: frequency,"
             "    mail_drop: mailDrop,"
             "    enabled: enabled"
             "  };"
@@ -427,7 +448,7 @@ void handle_chatgpt() {
             "  setPromptModel(prompt.model || '');"
             "  document.getElementById('new-prompt-time').value = prompt.time;"
             "  document.getElementById('new-prompt-capcode').value = prompt.capcode;"
-            "  document.getElementById('new-prompt-frequency').value = prompt.frequency.toFixed(4);"
+            "  document.getElementById('new-prompt-frequency').value = prompt.frequency;"
             "  document.getElementById('new-prompt-maildrop').value = prompt.mail_drop ? '1' : '0';"
             "  const formToggle = document.getElementById('form-toggle-slider');"
             "  const formToggleSwitch = formToggle ? formToggle.parentElement : null;"
@@ -518,7 +539,6 @@ void handle_chatgpt() {
             "  if (!promptText) { alert('Please enter prompt text'); return; }"
             "  if (!/^[A-Za-z0-9._:-]{0,63}$/.test(model)) { alert('Model name may only contain letters, digits and . _ : - (max 63 chars)'); return; }"
             "  if (!capcode || capcode < 1) { alert('Please enter a valid capcode'); return; }"
-            "  if (!frequency || frequency < 400 || frequency > 1000) { alert('Please enter frequency between 400-1000 MHz'); return; }"
             "  const button = document.getElementById('test-button');"
             "  const label = button.textContent;"
             "  button.disabled = true;"
@@ -526,7 +546,7 @@ void handle_chatgpt() {
             "  fetch('/chatgpt/test_prompt', {"
             "    method: 'POST',"
             "    headers: { 'Content-Type': 'application/json' },"
-            "    body: JSON.stringify({ prompt: promptText, model: model, capcode: parseInt(capcode), frequency: parseFloat(frequency), mail_drop: mailDrop })"
+            "    body: JSON.stringify({ prompt: promptText, model: model, capcode: capcode, frequency: frequency, mail_drop: mailDrop })"
             "  })"
             "  .then(response => response.json())"
             "  .then(result => result.success ? pollJobStatus('/chatgpt/test_status') : {state: 'failed', error: result.error})"
@@ -890,7 +910,8 @@ void handle_chatgpt_test_prompt() {
     feed_watchdog();
 
     JsonDocument doc;
-    if (deserializeJson(doc, webServer.arg("plain"))) {
+    String plain = webServer.arg("plain");
+    if (page_json_parse(doc, plain.c_str(), plain.length())) {
         webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Invalid JSON format\"}");
         return;
     }
@@ -898,9 +919,9 @@ void handle_chatgpt_test_prompt() {
     String promptText = doc["prompt"] | "";
     String override_model = doc["model"] | "";
     override_model.trim();
-    uint64_t capcode = doc["capcode"] | 0ULL;
-    float frequency = doc["frequency"] | 0.0f;
-    bool mailDrop = doc["mail_drop"] | false;
+    uint64_t capcode = 0;
+    float frequency = 0.0f;
+    bool mailDrop = false;
 
     if (promptText.length() == 0 || promptText.length() > 250) {
         webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Prompt text must be 1-250 characters\"}");
@@ -912,13 +933,7 @@ void handle_chatgpt_test_prompt() {
         return;
     }
 
-    if (!validate_flex_capcode(capcode)) {
-        webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Invalid FLEX capcode. Valid ranges: 1-1933312, 1998849-2031614, 2101249-4291000000\"}");
-        return;
-    }
-
-    if (frequency < 400.0 || frequency > 1000.0) {
-        webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Frequency must be 400-1000 MHz\"}");
+    if (!resolve_prompt_target(doc, &capcode, &frequency, &mailDrop)) {
         return;
     }
 
@@ -974,7 +989,7 @@ void handle_chatgpt_add_prompt() {
     }
 
     JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, body);
+    DeserializationError error = page_json_parse(doc, body.c_str(), body.length());
     if (error) {
         webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Invalid JSON format\"}");
         return;
@@ -989,9 +1004,9 @@ void handle_chatgpt_add_prompt() {
     String promptText = doc["prompt"];
     uint8_t days = doc["days"];
     String timeStr = doc["time"];
-    uint64_t capcode = doc["capcode"];
-    float frequency = doc["frequency"];
-    bool mailDrop = doc["mail_drop"] | false;
+    uint64_t capcode = 0;
+    float frequency = 0.0f;
+    bool mailDrop = false;
     bool enabled = doc["enabled"] | true;
     String model = doc["model"] | "";
     model.trim();
@@ -1016,13 +1031,7 @@ void handle_chatgpt_add_prompt() {
         return;
     }
 
-    if (!validate_flex_capcode(capcode)) {
-        webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Invalid FLEX capcode. Valid ranges: 1-1933312, 1998849-2031614, 2101249-4291000000\"}");
-        return;
-    }
-
-    if (frequency < 400.0 || frequency > 1000.0) {
-        webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Frequency must be 400-1000 MHz\"}");
+    if (!resolve_prompt_target(doc, &capcode, &frequency, &mailDrop)) {
         return;
     }
 
@@ -1088,7 +1097,7 @@ void handle_chatgpt_get_prompt() {
     promptObj["time"] = String(time_str);
 
     promptObj["capcode"] = prompt.capcode;
-    promptObj["frequency"] = prompt.frequency;
+    page_json_set_frequency(promptObj["frequency"].to<JsonVariant>(), prompt.frequency);
     promptObj["mail_drop"] = prompt.mail_drop;
     promptObj["enabled"] = prompt.enabled;
 
@@ -1118,7 +1127,7 @@ void handle_chatgpt_edit_prompt() {
     }
 
     JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, body);
+    DeserializationError error = page_json_parse(doc, body.c_str(), body.length());
     if (error) {
         webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Invalid JSON format\"}");
         return;
@@ -1133,9 +1142,9 @@ void handle_chatgpt_edit_prompt() {
     String promptText = doc["prompt"];
     uint8_t days = doc["days"];
     String timeStr = doc["time"];
-    uint64_t capcode = doc["capcode"];
-    float frequency = doc["frequency"];
-    bool mailDrop = doc["mail_drop"] | false;
+    uint64_t capcode = 0;
+    float frequency = 0.0f;
+    bool mailDrop = false;
     bool enabled = doc["enabled"] | true;
     String model = doc["model"] | "";
     model.trim();
@@ -1160,13 +1169,7 @@ void handle_chatgpt_edit_prompt() {
         return;
     }
 
-    if (!validate_flex_capcode(capcode)) {
-        webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Invalid FLEX capcode. Valid ranges: 1-1933312, 1998849-2031614, 2101249-4291000000\"}");
-        return;
-    }
-
-    if (frequency < 400.0 || frequency > 1000.0) {
-        webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Frequency must be 400-1000 MHz\"}");
+    if (!resolve_prompt_target(doc, &capcode, &frequency, &mailDrop)) {
         return;
     }
 

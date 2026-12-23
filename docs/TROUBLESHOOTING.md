@@ -369,16 +369,13 @@ WiFi timeout retry attempt: X
 
 1. **Parameter Out of Range**:
    ```bash
-   # Frequency range: 400.0 - 1000.0 MHz
-   AT+FREQ=1200.0  # ERROR - out of range
+   # Frequency: 400-525 or 862-1000 MHz, up to 4 decimals
+   AT+FREQ=600     # ERROR - outside the radio bands
    AT+FREQ=931.9375 # OK - within range
 
-   # Power range via AT+POWER (both devices): -9 to 20 dBm
-   AT+POWER=25     # ERROR - too high
-   AT+POWER=10     # OK - safe value
-
-   # Note: the web interface and REST API clamp power to a narrower 0-20 dBm
-   # range (AT+POWER itself accepts down to -9 dBm)
+   # Power (AT, web, REST API and MQTT): 2-17 or 20 dBm, whole numbers
+   AT+POWER=18     # ERROR - not a valid level
+   AT+POWER=10     # OK
    ```
 
 2. **Invalid Command Format**:
@@ -594,11 +591,8 @@ Message part 2 of 2
    AT+MSG=1234567     # OK - valid range
    AT+MSG=0           # ERROR - too low
    AT+MSG=5000000000  # ERROR - too high
+   AT+MSG=2000000     # ERROR - inside the gap the FLEX encoder cannot address
    ```
-   Note: some of the firmware's own HTTP error messages (web UI `/send`, ChatGPT capcode
-   fields) still print a stale upper bound of `4291000000` in their text, left over from
-   before `v3.8.71` raised the real ceiling to `4297068542` — the validation logic itself
-   already uses the correct, higher bound; only the printed error string is out of date.
 
 3. **tinyflex Library Issues**:
    ```bash
@@ -698,12 +692,12 @@ curl -X POST http://DEVICE_IP/api \
 # Missing required fields
 curl -X POST http://DEVICE_IP/api \
   -H "Content-Type: application/json" \
-  -d '{"capcode":1234567}'  # ERROR - missing frequency, power, message
+  -d '{"capcode":"1234567"}'  # ERROR - missing frequency, power, message
 
 # Correct format
 curl -X POST http://DEVICE_IP/api \
   -H "Content-Type: application/json" \
-  -d '{"capcode":1234567,"frequency":929.6625,"power":10,"message":"Test"}'
+  -d '{"capcode":"1234567","frequency":"929.6625","power":"10","message":"Test"}'
 ```
 
 ---

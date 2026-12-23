@@ -36,14 +36,11 @@ unsigned long mqtt_next_retry_time = 0;
 MQTTActivity mqtt_activity_log[10];
 int mqtt_activity_count = 0;
 String mqtt_deferred_status_payload = "";
-String mqtt_deferred_ack_payload = "";
 
 const int MAX_CONNECTION_FAILURES = 5;
 const uint8_t MQTT_MAX_REBOOTS = 5;
 
-static unsigned long mqtt_initialized_time = 0;
 static bool mqtt_failure_notification_sent = false;
-static String current_message_id = "";
 static device_state_t mqtt_previous_state = STATE_IDLE;
 static bool mqtt_state_active = false;
 #ifdef ENABLE_GSM
@@ -56,7 +53,6 @@ static std::unique_ptr<SSLClientParameters> gsm_client_mutual_params;
 static inline void restore_mqtt_state();
 static void mqtt_callback(char* topic, byte* payload, unsigned int length);
 static void mqtt_publish_status(const String& status);
-static void sendDeliveryAck(String messageId, String status);
 static void mqtt_log_activity(const char* event, const char* details, bool success, float freq = 0.0, uint64_t cap = 0);
 static void mqtt_send_suspension_notification();
 
@@ -78,24 +74,11 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     message[length] = '\0';
 
     JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, message);
+    DeserializationError error = page_json_parse(doc, message, length);
 
     if (error) {
         logMessagef("MQTT: JSON parse error: %s", error.c_str());
-        logMessagef("MQTT: Problematic JSON: %s", message);
-
-        String raw_msg = String(message);
-        int id_start = raw_msg.indexOf("\"id\":\"");
-        if (id_start != -1) {
-            id_start += 6;
-            int id_end = raw_msg.indexOf("\"", id_start);
-            if (id_end != -1) {
-                String msg_id = raw_msg.substring(id_start, id_end);
-                if (msg_id.length() > 0) {
-                    sendDeliveryAck(msg_id, "failed");
-                }
-            }
-        }
+        logMessagef("MQTT: Problematic JSON: %.120s", message);
         return;
     }
 
@@ -104,35 +87,28 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     String msg = doc["message"] | "";
     String subject = doc["subject"] | "";
     String id = doc["id"] | "";
-    uint64_t timestamp = doc["ts"] | 0;
 
-    bool mail_drop_from_msg = !doc["mail_drop"].isNull();
-    bool mail_drop = mail_drop_from_msg ? doc["mail_drop"] : false;
-
-    char capcode_buffer[24];
-    char frequency_buffer[24];
-    char power_buffer[24];
-    PageInput input;
-    input.capcode = page_json_field(doc["capcode"], capcode_buffer, sizeof(capcode_buffer));
-    input.frequency = page_json_field(doc["frequency"], frequency_buffer, sizeof(frequency_buffer));
-    input.power = page_json_field(doc["power"], power_buffer, sizeof(power_buffer));
-    bool capcode_from_msg = !page_is_blank(input.capcode);
-    bool frequency_from_msg = !page_is_blank(input.frequency);
-    bool power_from_msg = !page_is_blank(input.power);
+    bool mail_drop_from_msg = page_json_present(doc["mail_drop"]);
+    bool capcode_from_msg = page_json_present(doc["capcode"]);
+    bool frequency_from_msg = page_json_present(doc["frequency"]);
+    bool power_from_msg = page_json_present(doc["power"]);
 
     PageParams resolved;
-    PageError page_error = page_params_resolve(input, page_params_defaults(), &resolved);
+    PageError page_error = page_params_from_json(doc["capcode"], doc["frequency"], doc["power"],
+                                                 page_params_defaults(), settings.frequency_correction_ppm, &resolved);
+    bool mail_drop = false;
+    if (page_error == PageError::None && !page_json_mail_drop(doc["mail_drop"], &mail_drop)) {
+        page_error = PageError::MailDrop;
+    }
     if (page_error != PageError::None) {
         const char* reason = page_error_message(page_error);
-        logMessagef("MQTT: Message rejected - %s (capcode=%.32s, frequency=%.32s, power=%.32s)",
+        logMessagef("MQTT: Message rejected - %s (capcode=%.32s, frequency=%.32s, power=%.32s, mail_drop=%.8s)",
                     reason,
-                    page_is_blank(input.capcode) ? "default" : input.capcode,
-                    page_is_blank(input.frequency) ? "default" : input.frequency,
-                    page_is_blank(input.power) ? "default" : input.power);
+                    capcode_from_msg ? doc["capcode"].as<String>().c_str() : "default",
+                    frequency_from_msg ? doc["frequency"].as<String>().c_str() : "default",
+                    power_from_msg ? doc["power"].as<String>().c_str() : "default",
+                    mail_drop_from_msg ? doc["mail_drop"].as<String>().c_str() : "default");
         mqtt_publish_status(String("Message rejected: ") + reason);
-        if (id.length() > 0) {
-            sendDeliveryAck(id, "failed");
-        }
         return;
     }
 
@@ -140,11 +116,8 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     float frequency = resolved.frequency_mhz;
     int power = (int)resolved.power_dbm;
 
-    if (msg.length() == 0) {
+    if (page_is_blank(msg.c_str())) {
         logMessage("MQTT: Message rejected - missing mandatory 'message' field");
-        if (id.length() > 0) {
-            sendDeliveryAck(id, "failed");
-        }
         return;
     }
 
@@ -164,15 +137,6 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
 
     paging_message = truncate_message_with_ellipsis(paging_message);
 
-    current_message_id = id;
-
-    JsonDocument debugDoc;
-    debugDoc["type"] = type;
-    debugDoc["from"] = from;
-    debugDoc["subject"] = subject;
-    debugDoc["message"] = msg;
-    String debugJson;
-    serializeJson(debugDoc, debugJson);
 
     String param_sources = "";
     if (!capcode_from_msg) param_sources += "capcode=default,";
@@ -212,10 +176,6 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
                  id.length() ? id.c_str() : "none", from.c_str());
         logMessage(log_msg);
         mqtt_publish_status("Queue full - message rejected");
-        if (id.length() > 0) {
-            sendDeliveryAck(id, "failed");
-        }
-        current_message_id = "";
     }
 }
 
@@ -373,7 +333,6 @@ bool mqtt_connect() {
     feed_watchdog();
 
     unsigned long mqtt_connect_start = millis();
-    unsigned long connect_timeout_ms = 10000UL;
 
     bool connected = mqttClient.connect(settings.mqtt_thing_name, NULL, NULL, NULL, 0, 0, NULL, false);
     unsigned long mqtt_connect_time = millis() - mqtt_connect_start;
@@ -383,14 +342,20 @@ bool mqtt_connect() {
     logMessagef("MQTT: connect returned %s in %lu ms", connected ? "true" : "false", mqtt_connect_time);
     logMessagef("MQTT: MQTT state code %d", mqttClient.state());
 
+    if (connected && strlen(settings.mqtt_subscribe_topic) > 0) {
+        logMessagef("MQTT: Subscribing to topic: '%s' with QoS 1", settings.mqtt_subscribe_topic);
+        bool subscribed = mqttClient.subscribe(settings.mqtt_subscribe_topic, 1);
+        logMessagef("MQTT: Subscription %s", subscribed ? "successful" : "failed");
+        if (!subscribed) {
+            mqttClient.disconnect();
+            connected = false;
+        }
+    }
+
     if (connected) {
         logMessage("MQTT: Connection successful!");
 
-        if (strlen(settings.mqtt_subscribe_topic) > 0) {
-            logMessagef("MQTT: Subscribing to topic: '%s' with QoS 1", settings.mqtt_subscribe_topic);
-            bool subscribed = mqttClient.subscribe(settings.mqtt_subscribe_topic, 1);
-            logMessagef("MQTT: Subscription %s", subscribed ? "successful" : "failed");
-        } else {
+        if (strlen(settings.mqtt_subscribe_topic) == 0) {
             logMessage("MQTT: No subscribe topic configured");
         }
 
@@ -463,7 +428,6 @@ void mqtt_initialize() {
 
     if (mqtt_suspended) {
         mqtt_initialized = true;
-        mqtt_initialized_time = millis();
         mqtt_next_retry_time = millis();
         logMessage("MQTT: Starting in suspended state (reboot limit reached)");
         return;
@@ -471,11 +435,9 @@ void mqtt_initialize() {
 
     if (mqtt_connect()) {
         mqtt_initialized = true;
-        mqtt_initialized_time = millis();
         logMessage("MQTT: Initialization successful - connected");
     } else {
         mqtt_initialized = true;
-        mqtt_initialized_time = millis();
         logMessage("MQTT: Initial connection failed, will retry in mqtt_loop()");
     }
 }
@@ -592,6 +554,9 @@ void mqtt_loop() {
         }
     }
     else {
+        if (queue_is_full()) {
+            return;
+        }
         if (!mqttClient.loop()) {
             logMessagef("MQTT: WARNING - loop() returned false at %lu ms", now);
         }
@@ -627,49 +592,9 @@ static void mqtt_publish_status(const String& status) {
     }
 }
 
-static void sendDeliveryAck(String messageId, String status) {
-    if (!settings.mqtt_enabled || strlen(settings.mqtt_publish_topic) == 0 || messageId.length() == 0) {
-        return;
-    }
-
-    JsonDocument ackDoc;
-    ackDoc["type"] = "delivery_ack";
-    ackDoc["message_id"] = messageId;
-    ackDoc["status"] = status;
-    ackDoc["timestamp"] = getUnixTimestamp();
-    ackDoc["device"] = String(settings.mqtt_thing_name);
-
-    String ackPayload;
-    serializeJson(ackDoc, ackPayload);
-
-    if (transmission_guard_active() || !mqttClient.connected()) {
-        mqtt_deferred_ack_payload = ackPayload;
-        return;
-    }
-
-    if (mqttClient.publish(settings.mqtt_publish_topic, ackPayload.c_str())) {
-        logMessagef("MQTT: Delivery ACK sent for %s (%s)", messageId.c_str(), status.c_str());
-    } else {
-        mqtt_deferred_ack_payload = ackPayload;
-    }
-}
-
 void mqtt_flush_deferred() {
     if (!settings.mqtt_enabled || !mqttClient.connected()) {
         return;
-    }
-
-    if (mqtt_deferred_ack_payload.length() > 0) {
-        if (mqttClient.publish(settings.mqtt_publish_topic, mqtt_deferred_ack_payload.c_str())) {
-            JsonDocument doc;
-            deserializeJson(doc, mqtt_deferred_ack_payload);
-            const char* msgId = doc["message_id"];
-            const char* msgStatus = doc["status"];
-            logMessagef("MQTT: Delivery ACK sent for %s (%s)", msgId, msgStatus);
-            mqtt_deferred_ack_payload = "";
-        } else {
-            return;
-        }
     }
 
     if (mqtt_deferred_status_payload.length() > 0) {

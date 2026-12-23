@@ -18,6 +18,10 @@
 #include "../core/display.h"
 #include "../network/ntp_time.h"
 #include "../../include/boards/boards.h"
+#include "../protocol/page_arduino.h"
+
+static const PageParams FLEX_FACTORY_DEFAULTS = {37137ULL, (float)TX_FREQ_DEFAULT, 10};
+static constexpr const char* CALIBRATION_PPM_KEY = "ppm";
 
 CoreConfig core_config;
 DeviceSettings settings;
@@ -96,10 +100,21 @@ String getCertificateFilename(const String& certType) {
 // =============================================================================
 // NVS CORE CONFIG
 // =============================================================================
+static float stored_calibration_ppm() {
+    float ppm = 0.0f;
+    if (preferences.begin("flex-fsk", true)) {
+        if (preferences.isKey(CALIBRATION_PPM_KEY)) {
+            ppm = preferences.getFloat(CALIBRATION_PPM_KEY, 0.0f);
+        }
+        preferences.end();
+    }
+    return page_ppm_valid(ppm) ? ppm : 0.0f;
+}
+
 void load_default_core_config() {
     core_config.magic = CONFIG_MAGIC;
     core_config.version = CONFIG_VERSION;
-    core_config.frequency_correction_ppm = 0.0;
+    core_config.frequency_correction_ppm = stored_calibration_ppm();
     memset(core_config.reserved, 0, sizeof(core_config.reserved));
 
     deleteAllCertificatesFromSPIFFS();
@@ -119,7 +134,8 @@ bool save_core_config() {
     }
 
     size_t bytes_written = preferences.putBytes("config", &core_config, sizeof(CoreConfig));
-    bool result = (bytes_written == sizeof(CoreConfig));
+    size_t calibration_written = preferences.putFloat(CALIBRATION_PPM_KEY, core_config.frequency_correction_ppm);
+    bool result = (bytes_written == sizeof(CoreConfig)) && (calibration_written == sizeof(float));
 
     preferences.end();
 
@@ -171,6 +187,11 @@ bool load_core_config() {
 
     core_config = temp_core_config;
 
+    if (stored_calibration_ppm() != core_config.frequency_correction_ppm && page_ppm_valid(core_config.frequency_correction_ppm)) {
+        logMessagef("CONFIG: Storing NVS calibration key: %.2f ppm", core_config.frequency_correction_ppm);
+        save_core_config();
+    }
+
     if (core_config.frequency_correction_ppm != 0.0) {
         settings.frequency_correction_ppm = core_config.frequency_correction_ppm;
         logMessagef("CONFIG: Using NVS frequency_correction_ppm: %.2f", core_config.frequency_correction_ppm);
@@ -208,10 +229,10 @@ bool save_runtime_settings() {
     alerts["power_disconnect"] = settings.enable_power_disconnect_alert;
 
     JsonObject flex = doc["flex"].to<JsonObject>();
-    flex["default_frequency"] = settings.default_frequency;
+    page_json_set_frequency(flex["default_frequency"].to<JsonVariant>(), settings.default_frequency);
     flex["default_capcode"] = String(settings.default_capcode);
-    flex["default_txpower"] = settings.default_txpower;
-    flex["frequency_correction_ppm"] = settings.frequency_correction_ppm;
+    flex["default_txpower"] = String((int)settings.default_txpower);
+    flex["frequency_correction_ppm"] = String(settings.frequency_correction_ppm, 2);
 
     JsonObject api = doc["api"].to<JsonObject>();
     api["enabled"] = settings.api_enabled;
@@ -339,12 +360,25 @@ bool load_runtime_settings() {
         settings.enable_power_disconnect_alert = alerts["power_disconnect"] | true;
     }
 
-    if (!doc["flex"].isNull()) {
+    {
         JsonObject flex = doc["flex"];
-        settings.default_frequency = flex["default_frequency"] | 931.9375;
-        settings.default_capcode = strtoull(flex["default_capcode"] | "37137", nullptr, 10);
-        settings.default_txpower = flex["default_txpower"] | 10.0;
-        settings.frequency_correction_ppm = flex["frequency_correction_ppm"] | 0.0;
+        bool used_calibration = false;
+        float ppm = page_ppm_from_storage(flex["frequency_correction_ppm"], core_config.frequency_correction_ppm,
+                                          &used_calibration);
+        if (used_calibration) {
+            logMessagef("SETTINGS: PPM correction in settings is 0 or invalid, using NVS calibration: %.2f", ppm);
+        }
+        PageParams stored;
+        PageError flex_error = page_params_stored(flex["default_capcode"], flex["default_frequency"],
+                                                  flex["default_txpower"], FLEX_FACTORY_DEFAULTS, ppm, &stored);
+        if (flex_error != PageError::None) {
+            logMessage(String("SETTINGS: Invalid stored FLEX default replaced with the factory default - ") +
+                       page_error_message(flex_error));
+        }
+        settings.default_capcode = stored.capcode;
+        settings.default_frequency = stored.frequency_mhz;
+        settings.default_txpower = stored.power_dbm;
+        settings.frequency_correction_ppm = ppm;
     }
 
     if (!doc["api"].isNull()) {
@@ -489,9 +523,9 @@ void load_default_settings() {
     settings.enable_low_battery_alert = true;
     settings.enable_power_disconnect_alert = true;
 
-    settings.default_frequency = 931.9375;
-    settings.default_capcode = 37137;
-    settings.default_txpower = 10.0;
+    settings.default_frequency = FLEX_FACTORY_DEFAULTS.frequency_mhz;
+    settings.default_capcode = FLEX_FACTORY_DEFAULTS.capcode;
+    settings.default_txpower = FLEX_FACTORY_DEFAULTS.power_dbm;
     settings.frequency_correction_ppm = (core_config.frequency_correction_ppm != 0.0)
         ? core_config.frequency_correction_ppm
         : 0.0;
@@ -577,10 +611,10 @@ String export_user_backup() {
     alerts["power_disconnect"] = settings.enable_power_disconnect_alert;
 
     JsonObject flex = cfg["flex"].to<JsonObject>();
-    flex["default_frequency"] = settings.default_frequency;
+    page_json_set_frequency(flex["default_frequency"].to<JsonVariant>(), settings.default_frequency);
     flex["default_capcode"] = String(settings.default_capcode);
-    flex["default_txpower"] = settings.default_txpower;
-    flex["frequency_correction_ppm"] = settings.frequency_correction_ppm;
+    flex["default_txpower"] = String((int)settings.default_txpower);
+    flex["frequency_correction_ppm"] = String(settings.frequency_correction_ppm, 2);
 
     JsonObject rf_amplifier = cfg["rf_amplifier"].to<JsonObject>();
     rf_amplifier["enabled"] = settings.enable_rf_amplifier;
@@ -699,7 +733,7 @@ bool import_user_backup(const String& json_string, String& error_msg) {
     }
 
     JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, json_string);
+    DeserializationError error = page_json_parse(doc, json_string.c_str(), json_string.length());
 
     if (error) {
         error_msg = "Invalid JSON format: " + String(error.c_str());
@@ -726,6 +760,31 @@ bool import_user_backup(const String& json_string, String& error_msg) {
     JsonObject cfg = doc["config"];
     CoreConfig temp_core_config = core_config;
     DeviceSettings temp_settings = settings;
+
+    PageParams restored_flex = page_params_defaults();
+    bool backup_has_ppm = false;
+    float backup_ppm_value = 0.0f;
+    if (!cfg["flex"].isNull()) {
+        JsonObjectConst flex = cfg["flex"];
+        backup_has_ppm = !flex["frequency_correction_ppm"].isNull();
+        double restored_ppm = settings.frequency_correction_ppm;
+        PageError flex_error = PageError::None;
+        if (backup_has_ppm && !page_json_ppm(flex["frequency_correction_ppm"], &backup_ppm_value)) {
+            flex_error = PageError::Correction;
+        } else if (core_config.frequency_correction_ppm != 0.0) {
+            restored_ppm = core_config.frequency_correction_ppm;
+        } else if (backup_has_ppm) {
+            restored_ppm = backup_ppm_value;
+        }
+        if (flex_error == PageError::None) {
+            flex_error = page_params_from_json(flex["default_capcode"], flex["default_frequency"],
+                                               flex["default_txpower"], restored_flex, restored_ppm, &restored_flex);
+        }
+        if (flex_error != PageError::None) {
+            error_msg = String("Invalid FLEX settings in backup: ") + page_error_message(flex_error);
+            return false;
+        }
+    }
 #ifdef ENABLE_GSM
     GSMConfig temp_gsm = gsm_config;
 #endif
@@ -840,14 +899,11 @@ bool import_user_backup(const String& json_string, String& error_msg) {
 
     if (!cfg["flex"].isNull()) {
         JsonObject flex = cfg["flex"];
-        if (!flex["default_frequency"].isNull())
-            temp_settings.default_frequency = flex["default_frequency"];
-        if (!flex["default_capcode"].isNull())
-            temp_settings.default_capcode = strtoull(flex["default_capcode"].as<String>().c_str(), NULL, 10);
-        if (!flex["default_txpower"].isNull())
-            temp_settings.default_txpower = flex["default_txpower"];
-        if (!flex["frequency_correction_ppm"].isNull()) {
-            float backup_freq_corr = flex["frequency_correction_ppm"];
+        temp_settings.default_capcode = restored_flex.capcode;
+        temp_settings.default_frequency = restored_flex.frequency_mhz;
+        temp_settings.default_txpower = restored_flex.power_dbm;
+        if (backup_has_ppm) {
+            float backup_freq_corr = backup_ppm_value;
             if (core_config.frequency_correction_ppm != 0.0) {
                 temp_settings.frequency_correction_ppm = core_config.frequency_correction_ppm;
                 logMessagef("RESTORE: Using NVS frequency_correction_ppm: %.2f (ignoring backup)", core_config.frequency_correction_ppm);

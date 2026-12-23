@@ -10,6 +10,7 @@
 #include "../protocol/transmission.h"
 #include "../protocol/flex_protocol.h"
 #include "../protocol/page_arduino.h"
+#include "../protocol/grafana_alert.h"
 #include "../core/display.h"
 #include "../web/web_server.h"
 #include "../services/mqtt.h"
@@ -106,12 +107,9 @@ void handle_grafana() {
             "<div style='background-color:var(--theme-card);padding:20px;border-radius:12px;border-left:4px solid #28a745;'>"
             "<h4 style='margin:0 0 15px 0;color:#28a745;'>📋 Labels (Paging Parameters)</h4>"
             "<div style='font-family:monospace;font-size:12px;line-height:1.6;'>"
-            "<div><strong>capcode</strong> → Target pager capcode</div>"
-            "<div><strong>pager_capcode</strong> → Alternative capcode field</div><br>"
-            "<div><strong>frequency</strong> → TX frequency (MHz/Hz)</div>"
-            "<div><strong>pager_frequency</strong> → Alternative frequency field</div><br>"
-            "<div><strong>mail_drop</strong> → Enable mail drop flag</div>"
-            "<div><strong>pager_mail_drop</strong> → Alternative mail drop field</div><br>"
+            "<div><strong>capcode</strong> → Target pager capcode</div><br>"
+            "<div><strong>frequency</strong> → TX frequency in MHz, up to 4 decimals</div><br>"
+            "<div><strong>mail_drop</strong> → true or false</div><br>"
             "<div style='color:var(--theme-secondary);font-size:11px;font-style:italic;'>"
             "All fields are optional. Missing values use FLEX tab defaults.</div>"
             "</div>"
@@ -154,7 +152,7 @@ void handle_grafana() {
             "       \"labels\": {\n"
             "         \"alertname\": \"TestAlert\",\n"
             "         \"capcode\": \"1234567\",\n"
-            "         \"frequency\": \"931937500\"\n"
+            "         \"frequency\": \"931.9375\"\n"
             "       },\n"
             "       \"annotations\": {\n"
             "         \"summary\": \"Test notification from curl\"\n"
@@ -178,7 +176,7 @@ void handle_grafana() {
             "    \"alert_index\": 1,\n"
             "    \"alert_name\": \"TestAlert\",\n"
             "    \"capcode\": 1234567,\n"
-            "    \"frequency\": 931.9375,\n"
+            "    \"frequency\": \"931.9375\",\n"
             "    \"message\": \"[FIRING] TestAlert: Test notification\",\n"
             "    \"truncated\": false,\n"
             "    \"success\": true\n"
@@ -196,7 +194,7 @@ void handle_grafana() {
             "<li><strong>EMR Support:</strong> Messages benefit from Emergency Message Resynchronization</li>"
             "<li><strong>Multi-Alert:</strong> Single webhook call can process multiple alerts</li>"
             "<li><strong>Auto-Truncation:</strong> Long messages automatically truncated to 248 characters</li>"
-            "<li><strong>FLEX Tab Defaults:</strong> Missing fields (capcode, frequency, mail_drop) use FLEX tab configuration</li>"
+            "<li><strong>FLEX Tab Defaults:</strong> Missing capcode and frequency use the FLEX tab configuration; missing mail_drop is false</li>"
             "<li><strong>Authentication:</strong> Same HTTP Basic Auth as standard API endpoint</li>"
             "</ul>"
             "</div>";
@@ -281,7 +279,8 @@ void handle_grafana_webhook() {
     }
 
     JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, webServer.arg("plain"));
+    String body = webServer.arg("plain");
+    DeserializationError error = page_json_parse(doc, body.c_str(), body.length());
 
     if (error) {
         webServer.send(400, "application/json", "{\"error\":\"Invalid JSON\"}");
@@ -307,40 +306,37 @@ void handle_grafana_webhook() {
     JsonArray results = response["results"].to<JsonArray>();
 
     for (int i = 0; i < total_alerts; i++) {
-        JsonObject alert = alerts[i];
+        JsonVariantConst alert = alerts[i];
         JsonObject result = results.add<JsonObject>();
 
         result["alert_index"] = i + 1;
+        String alert_name = grafana_alert_name(alert);
+        result["alert_name"] = alert_name;
 
-        JsonObject labels = alert["labels"];
-        JsonObject annotations = alert["annotations"];
+        if (!grafana_alert_is_object(alert)) {
+            result["success"] = false;
+            result["error"] = GRAFANA_INVALID_ALERT_ERROR;
+            failed++;
+            logMessage("GRAFANA: Alert " + String(i + 1) + " rejected - " + GRAFANA_INVALID_ALERT_ERROR);
+            continue;
+        }
+
+        JsonVariantConst labels = alert["labels"];
+        JsonVariantConst annotations = alert["annotations"];
 
         String ends_at = alert["endsAt"].as<String>();
         String status = (ends_at == "0001-01-01T00:00:00Z") ? "FIRING" : "RESOLVED";
 
-        String alert_name = labels["alertname"].as<String>();
-        if (alert_name.isEmpty()) {
-            alert_name = "Unknown Alert";
-        }
-        result["alert_name"] = alert_name;
-
-        char capcode_buffer[24];
-        char frequency_buffer[24];
-        PageInput input;
-        input.capcode = page_json_field(labels["capcode"], capcode_buffer, sizeof(capcode_buffer));
-        if (page_is_blank(input.capcode)) {
-            input.capcode = page_json_field(labels["pager_capcode"], capcode_buffer, sizeof(capcode_buffer));
-        }
-        input.frequency = page_json_field(labels["frequency"], frequency_buffer, sizeof(frequency_buffer));
-        if (page_is_blank(input.frequency)) {
-            input.frequency = page_json_field(labels["pager_frequency"], frequency_buffer, sizeof(frequency_buffer));
-        }
-        input.power = nullptr;
-
         PageParams resolved;
-        PageError page_error = page_params_resolve(input, page_params_defaults(), &resolved);
-        if (page_error != PageError::None) {
-            const char* reason = page_error_message(page_error);
+        PageError page_error = page_params_from_json(labels["capcode"], labels["frequency"], JsonVariantConst(),
+                                                     page_params_defaults(), settings.frequency_correction_ppm, &resolved);
+        bool mail_drop = false;
+        if (page_error == PageError::None && !page_json_mail_drop(labels["mail_drop"], &mail_drop)) {
+            page_error = PageError::MailDrop;
+        }
+        const char* unsupported_label = grafana_unsupported_label_error(labels);
+        if (unsupported_label != nullptr || page_error != PageError::None) {
+            const char* reason = unsupported_label != nullptr ? unsupported_label : page_error_message(page_error);
             result["success"] = false;
             result["error"] = reason;
             failed++;
@@ -351,20 +347,7 @@ void handle_grafana_webhook() {
         uint64_t capcode = resolved.capcode;
         float frequency = resolved.frequency_mhz;
         result["capcode"] = capcode;
-        result["frequency"] = frequency;
-
-        bool mail_drop = false;
-        if (labels["mail_drop"].is<bool>()) {
-            mail_drop = labels["mail_drop"];
-        } else if (labels["mail_drop"].is<String>()) {
-            String mail_drop_str = labels["mail_drop"].as<String>();
-            mail_drop = (mail_drop_str == "true" || mail_drop_str == "1");
-        } else if (labels["pager_mail_drop"].is<bool>()) {
-            mail_drop = labels["pager_mail_drop"];
-        } else if (labels["pager_mail_drop"].is<String>()) {
-            String mail_drop_str = labels["pager_mail_drop"].as<String>();
-            mail_drop = (mail_drop_str == "true" || mail_drop_str == "1");
-        }
+        page_json_set_frequency(result["frequency"].to<JsonVariant>(), frequency);
 
         String message_content = "";
         if (annotations["summary"].is<String>() && !annotations["summary"].as<String>().isEmpty()) {
