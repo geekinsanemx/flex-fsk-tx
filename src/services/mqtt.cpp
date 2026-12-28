@@ -591,7 +591,7 @@ void mqtt_loop() {
             }
         }
     }
-    else {
+    else if (!queue_is_full()) {
         if (!mqttClient.loop()) {
             logMessagef("MQTT: WARNING - loop() returned false at %lu ms", now);
         }

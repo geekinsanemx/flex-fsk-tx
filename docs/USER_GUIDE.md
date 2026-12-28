@@ -339,6 +339,7 @@ Access via `/status` or click "Status" link.
 **Multiple Users**:
 - Multiple people can access the interface simultaneously
 - Up to 25 messages can be queued for automatic sequential transmission
+- While the queue is full, the device stops reading MQTT; the remaining messages wait on the broker
 - No more "device busy" errors - messages are automatically queued
 
 **Offline Usage**:
