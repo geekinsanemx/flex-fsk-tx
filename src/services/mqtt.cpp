@@ -487,6 +487,7 @@ void mqtt_loop() {
     static unsigned long connectionEstablishedTime = 0;
     static unsigned long reconnectInterval = 10000;
     static bool wasConnected = false;
+    static bool waitingForQueue = false;
 
     if (!mqtt_initialized) {
         return;
@@ -524,6 +525,14 @@ void mqtt_loop() {
 
     if ((unsigned long)(now - lastMqttCheck) < 100) return;
     lastMqttCheck = now;
+
+    if (waitingForQueue) {
+        if (!queue_is_empty()) {
+            return;
+        }
+        waitingForQueue = false;
+        lastReconnectAttempt = now - reconnectInterval;
+    }
 
     bool isConnected = mqttClient.connected();
     mqtt_link_up = isConnected;
@@ -592,10 +601,15 @@ void mqtt_loop() {
             }
         }
     }
-    else if (!queue_is_full()) {
-        if (!mqttClient.loop()) {
-            logMessagef("MQTT: WARNING - loop() returned false at %lu ms", now);
-        }
+    else if (queue_is_full()) {
+        mqttClient.disconnect();
+        mqtt_link_up = false;
+        wasConnected = false;
+        waitingForQueue = true;
+        logMessage("MQTT: Queue full - disconnected until the queued messages are sent");
+    }
+    else if (!mqttClient.loop()) {
+        logMessagef("MQTT: WARNING - loop() returned false at %lu ms", now);
     }
 }
 
