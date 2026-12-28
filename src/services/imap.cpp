@@ -7,6 +7,7 @@
 #include "../services/imap.h"
 #include "../core/logging.h"
 #include "../core/storage.h"
+#include "../protocol/page_stored.h"
 #include "../protocol/transmission.h"
 #include "../protocol/flex_protocol.h"
 #include "../core/hardware.h"
@@ -662,8 +663,14 @@ bool load_imap_config() {
         String decoded_password = base64_decode_string(encoded_password);
         strlcpy(temp_account.password, decoded_password.c_str(), sizeof(temp_account.password));
         temp_account.check_interval_min = max((uint16_t)(account["check_interval_min"] | IMAP_MIN_CHECK_INTERVAL), (uint16_t)IMAP_MIN_CHECK_INTERVAL);
-        temp_account.capcode = account["capcode"] | settings.default_capcode;
-        temp_account.frequency = account["frequency"] | settings.default_frequency;
+        temp_account.capcode = settings.default_capcode;
+        temp_account.frequency = settings.default_frequency;
+        if (!page_stored_capcode(account["capcode"], &temp_account.capcode)) {
+            logMessagef("IMAP: Account '%s' has an invalid stored capcode, using the default", temp_account.name);
+        }
+        if (!page_stored_frequency(account["frequency"], &temp_account.frequency)) {
+            logMessagef("IMAP: Account '%s' has an invalid stored frequency, using the default", temp_account.name);
+        }
         temp_account.mail_drop = account["mail_drop"] | false;
 
         temp_account.last_check = 0;

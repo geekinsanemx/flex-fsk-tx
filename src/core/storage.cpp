@@ -17,7 +17,12 @@
 #endif // ENABLE_CHATGPT
 #include "../core/display.h"
 #include "../network/ntp_time.h"
+#include "../protocol/page_stored.h"
 #include "../../include/boards/boards.h"
+
+static constexpr float DEFAULT_FREQUENCY_MHZ = 931.9375f;
+static constexpr uint64_t DEFAULT_CAPCODE = 37137ULL;
+static constexpr float DEFAULT_TXPOWER_DBM = 10.0f;
 
 CoreConfig core_config;
 DeviceSettings settings;
@@ -339,12 +344,22 @@ bool load_runtime_settings() {
         settings.enable_power_disconnect_alert = alerts["power_disconnect"] | true;
     }
 
-    if (!doc["flex"].isNull()) {
-        JsonObject flex = doc["flex"];
-        settings.default_frequency = flex["default_frequency"] | 931.9375;
-        settings.default_capcode = strtoull(flex["default_capcode"] | "37137", nullptr, 10);
-        settings.default_txpower = flex["default_txpower"] | 10.0;
-        settings.frequency_correction_ppm = flex["frequency_correction_ppm"] | 0.0;
+    JsonObject flex = doc["flex"];
+    settings.default_frequency = DEFAULT_FREQUENCY_MHZ;
+    settings.default_capcode = DEFAULT_CAPCODE;
+    settings.default_txpower = DEFAULT_TXPOWER_DBM;
+    settings.frequency_correction_ppm = core_config.frequency_correction_ppm;
+    if (!page_stored_frequency(flex["default_frequency"], &settings.default_frequency)) {
+        logMessagef("SETTINGS: Invalid stored frequency, using %.4f MHz", settings.default_frequency);
+    }
+    if (!page_stored_capcode(flex["default_capcode"], &settings.default_capcode)) {
+        logMessagef("SETTINGS: Invalid stored capcode, using %llu", settings.default_capcode);
+    }
+    if (!page_stored_power(flex["default_txpower"], &settings.default_txpower)) {
+        logMessagef("SETTINGS: Invalid stored TX power, using %.0f dBm", settings.default_txpower);
+    }
+    if (!page_stored_ppm(flex["frequency_correction_ppm"], &settings.frequency_correction_ppm)) {
+        logMessagef("SETTINGS: Stored PPM is 0 or invalid, using NVS calibration: %.2f", settings.frequency_correction_ppm);
     }
 
     if (!doc["api"].isNull()) {
@@ -489,9 +504,9 @@ void load_default_settings() {
     settings.enable_low_battery_alert = true;
     settings.enable_power_disconnect_alert = true;
 
-    settings.default_frequency = 931.9375;
-    settings.default_capcode = 37137;
-    settings.default_txpower = 10.0;
+    settings.default_frequency = DEFAULT_FREQUENCY_MHZ;
+    settings.default_capcode = DEFAULT_CAPCODE;
+    settings.default_txpower = DEFAULT_TXPOWER_DBM;
     settings.frequency_correction_ppm = (core_config.frequency_correction_ppm != 0.0)
         ? core_config.frequency_correction_ppm
         : 0.0;
