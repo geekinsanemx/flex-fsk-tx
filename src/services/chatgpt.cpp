@@ -7,6 +7,7 @@
 #include "../services/chatgpt.h"
 #include "../core/logging.h"
 #include "../core/storage.h"
+#include "../protocol/page_stored.h"
 #include "../protocol/transmission.h"
 #include "../protocol/flex_protocol.h"
 #include "../network/ntp_time.h"
@@ -196,8 +197,14 @@ bool chatgpt_load_config() {
         String time_str = prompt["time"] | "08:00";
         sscanf(time_str.c_str(), "%hhu:%hhu", &p.hour, &p.minute);
 
-        p.capcode = prompt["capcode"] | settings.default_capcode;
-        p.frequency = prompt["frequency"] | settings.default_frequency;
+        p.capcode = settings.default_capcode;
+        p.frequency = settings.default_frequency;
+        if (!page_stored_capcode(prompt["capcode"], &p.capcode)) {
+            logMessagef("CHATGPT: Prompt '%s' has an invalid stored capcode, using the default", p.name);
+        }
+        if (!page_stored_frequency(prompt["frequency"], &p.frequency)) {
+            logMessagef("CHATGPT: Prompt '%s' has an invalid stored frequency, using the default", p.name);
+        }
         p.mail_drop = prompt["mail_drop"] | false;
         p.enabled = prompt["enabled"] | true;
         p.retry_count = 0;

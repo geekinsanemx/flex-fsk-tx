@@ -181,6 +181,9 @@ Access via `/config` or click "Configuration" link.
   - Used to compensate for crystal oscillator inaccuracy
   - Automatically applied to all frequency settings
   - Example: Set to 4.30 to correct 4kHz offset at 932MHz
+  - Kept in NVS as well: if the settings file holds 0 or an invalid value at boot, the NVS calibration is used
+- **Invalid stored values**: at boot, an invalid stored frequency, power or capcode is replaced with the factory
+  default (931.9375 MHz, 10 dBm, 37137). IMAP accounts and ChatGPT prompts use the default frequency and capcode above
 
 **Device Settings**:
 - **Banner Message**: Custom text for OLED display (16 chars max)
