@@ -840,8 +840,7 @@ bool import_user_backup(const String& json_string, String& error_msg) {
         if (!gsm["min_signal_quality"].isNull())
             temp_gsm.min_signal_quality = gsm["min_signal_quality"];
 
-        logMessagef("RESTORE: GSM APN='%s', User='%s', Pass='%s'",
-                    temp_gsm.apn, temp_gsm.apn_user, temp_gsm.apn_pass);
+        logMessagef("RESTORE: GSM APN='%s', User='%s'", temp_gsm.apn, temp_gsm.apn_user);
     }
 #endif
 
@@ -855,24 +854,18 @@ bool import_user_backup(const String& json_string, String& error_msg) {
 
     if (!cfg["flex"].isNull()) {
         JsonObject flex = cfg["flex"];
-        if (!flex["default_frequency"].isNull())
-            temp_settings.default_frequency = flex["default_frequency"];
-        if (!flex["default_capcode"].isNull())
-            temp_settings.default_capcode = strtoull(flex["default_capcode"].as<String>().c_str(), NULL, 10);
-        if (!flex["default_txpower"].isNull())
-            temp_settings.default_txpower = flex["default_txpower"];
-        if (!flex["frequency_correction_ppm"].isNull()) {
-            float backup_freq_corr = flex["frequency_correction_ppm"];
-            if (core_config.frequency_correction_ppm != 0.0) {
-                temp_settings.frequency_correction_ppm = core_config.frequency_correction_ppm;
-                logMessagef("RESTORE: Using NVS frequency_correction_ppm: %.2f (ignoring backup)", core_config.frequency_correction_ppm);
-            } else if (backup_freq_corr != 0.0) {
-                temp_settings.frequency_correction_ppm = backup_freq_corr;
-                temp_core_config.frequency_correction_ppm = backup_freq_corr;
-                logMessagef("RESTORE: Using backup frequency_correction_ppm: %.2f", backup_freq_corr);
-            } else {
-                temp_settings.frequency_correction_ppm = 0.0;
-            }
+        if (!flex["default_frequency"].isNull() && !page_stored_frequency(flex["default_frequency"], &temp_settings.default_frequency))
+            logMessagef("RESTORE: Invalid frequency in backup, keeping %.4f MHz", temp_settings.default_frequency);
+        if (!flex["default_capcode"].isNull() && !page_stored_capcode(flex["default_capcode"], &temp_settings.default_capcode))
+            logMessagef("RESTORE: Invalid capcode in backup, keeping %llu", temp_settings.default_capcode);
+        if (!flex["default_txpower"].isNull() && !page_stored_power(flex["default_txpower"], &temp_settings.default_txpower))
+            logMessagef("RESTORE: Invalid TX power in backup, keeping %.0f dBm", temp_settings.default_txpower);
+        if (core_config.frequency_correction_ppm != 0.0) {
+            temp_settings.frequency_correction_ppm = core_config.frequency_correction_ppm;
+            logMessagef("RESTORE: Using NVS frequency_correction_ppm: %.2f (ignoring backup)", core_config.frequency_correction_ppm);
+        } else if (page_stored_ppm(flex["frequency_correction_ppm"], &temp_settings.frequency_correction_ppm)) {
+            temp_core_config.frequency_correction_ppm = temp_settings.frequency_correction_ppm;
+            logMessagef("RESTORE: Using backup frequency_correction_ppm: %.2f", temp_settings.frequency_correction_ppm);
         }
     }
 
