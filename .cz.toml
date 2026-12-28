@@ -1,7 +1,7 @@
 [tool.commitizen]
 name = "cz_conventional_commits"
 version_provider = "commitizen"
-version = "3.8.93"
+version = "3.8.94"
 version_scheme = "semver2"
 tag_format = "v$version"
 version_files = [
