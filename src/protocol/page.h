@@ -8,18 +8,21 @@ enum class PageError : uint8_t {
     Capcode,
     Frequency,
     Power,
+    MailDrop,
 };
 
 struct PageParams {
     uint64_t capcode;
     float frequency_mhz;
     int8_t power_dbm;
+    bool mail_drop;
 };
 
 struct PageInput {
     const char* capcode;
     const char* frequency;
     const char* power;
+    const char* mail_drop;
 };
 
 bool page_is_blank(const char* value);

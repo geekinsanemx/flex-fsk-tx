@@ -10,6 +10,7 @@
 #include "../protocol/transmission.h"
 #include "../protocol/flex_protocol.h"
 #include "../protocol/page_arduino.h"
+#include "../protocol/page_json.h"
 #include "../core/display.h"
 #include "../web/web_server.h"
 #include "../services/mqtt.h"
@@ -108,7 +109,7 @@ void handle_grafana() {
             "<div style='font-family:monospace;font-size:12px;line-height:1.6;'>"
             "<div><strong>capcode</strong> → Target pager capcode</div>"
             "<div><strong>pager_capcode</strong> → Alternative capcode field</div><br>"
-            "<div><strong>frequency</strong> → TX frequency (MHz/Hz)</div>"
+            "<div><strong>frequency</strong> → TX frequency (MHz, up to 4 decimals)</div>"
             "<div><strong>pager_frequency</strong> → Alternative frequency field</div><br>"
             "<div><strong>mail_drop</strong> → Enable mail drop flag</div>"
             "<div><strong>pager_mail_drop</strong> → Alternative mail drop field</div><br>"
@@ -154,7 +155,7 @@ void handle_grafana() {
             "       \"labels\": {\n"
             "         \"alertname\": \"TestAlert\",\n"
             "         \"capcode\": \"1234567\",\n"
-            "         \"frequency\": \"931937500\"\n"
+            "         \"frequency\": \"931.9375\"\n"
             "       },\n"
             "       \"annotations\": {\n"
             "         \"summary\": \"Test notification from curl\"\n"
@@ -326,6 +327,7 @@ void handle_grafana_webhook() {
 
         char capcode_buffer[24];
         char frequency_buffer[24];
+        char mail_drop_buffer[24];
         PageInput input;
         input.capcode = page_json_field(labels["capcode"], capcode_buffer, sizeof(capcode_buffer));
         if (page_is_blank(input.capcode)) {
@@ -336,6 +338,10 @@ void handle_grafana_webhook() {
             input.frequency = page_json_field(labels["pager_frequency"], frequency_buffer, sizeof(frequency_buffer));
         }
         input.power = nullptr;
+        input.mail_drop = page_json_field(labels["mail_drop"], mail_drop_buffer, sizeof(mail_drop_buffer));
+        if (page_is_blank(input.mail_drop)) {
+            input.mail_drop = page_json_field(labels["pager_mail_drop"], mail_drop_buffer, sizeof(mail_drop_buffer));
+        }
 
         PageParams resolved;
         PageError page_error = page_params_resolve(input, page_params_defaults(), &resolved);
@@ -352,19 +358,6 @@ void handle_grafana_webhook() {
         float frequency = resolved.frequency_mhz;
         result["capcode"] = capcode;
         result["frequency"] = frequency;
-
-        bool mail_drop = false;
-        if (labels["mail_drop"].is<bool>()) {
-            mail_drop = labels["mail_drop"];
-        } else if (labels["mail_drop"].is<String>()) {
-            String mail_drop_str = labels["mail_drop"].as<String>();
-            mail_drop = (mail_drop_str == "true" || mail_drop_str == "1");
-        } else if (labels["pager_mail_drop"].is<bool>()) {
-            mail_drop = labels["pager_mail_drop"];
-        } else if (labels["pager_mail_drop"].is<String>()) {
-            String mail_drop_str = labels["pager_mail_drop"].as<String>();
-            mail_drop = (mail_drop_str == "true" || mail_drop_str == "1");
-        }
 
         String message_content = "";
         if (annotations["summary"].is<String>() && !annotations["summary"].as<String>().isEmpty()) {
@@ -388,7 +381,7 @@ void handle_grafana_webhook() {
         result["message"] = final_message;
         result["truncated"] = message_was_truncated;
 
-        if (queue_add_message(capcode, frequency, resolved.power_dbm, mail_drop, final_message.c_str())) {
+        if (queue_add_message(capcode, frequency, resolved.power_dbm, resolved.mail_drop, final_message.c_str())) {
             result["success"] = true;
             successful++;
             logMessage("GRAFANA: Alert " + String(i + 1) + " queued - " + alert_name + " (capcode=" + String(capcode) + ")");

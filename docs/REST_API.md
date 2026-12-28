@@ -223,8 +223,8 @@ with `400 {"error":"Expected JSON array of alerts"}`.
 | `endsAt` | FIRING/RESOLVED prefix | ❌ | `"0001-01-01T00:00:00Z"` (Alertmanager's "not yet resolved" sentinel) → `FIRING`; any other value → `RESOLVED`. There is no `status` field lookup. |
 | `labels.alertname` | Alert name | ❌ | Falls back to `"Unknown Alert"` if missing |
 | `labels.capcode` / `labels.pager_capcode` | Target capcode | ❌ | `capcode` wins when present; `pager_capcode` is used only when `capcode` is missing or blank. Falls back to the device's default capcode when both are missing or blank. Valid ranges: 1-1933312 or 2101249-4297068542 |
-| `labels.frequency` / `labels.pager_frequency` | Transmission frequency | ❌ | Same precedence as capcode. Falls back to the device's default frequency when both are missing or blank. A value above 1000 is read as Hz, otherwise MHz. Valid: 400-525 or 862-1000 MHz |
-| `labels.mail_drop` / `labels.pager_mail_drop` | Mail drop flag | ❌ | Default `false` |
+| `labels.frequency` / `labels.pager_frequency` | Transmission frequency | ❌ | Same precedence as capcode. Falls back to the device's default frequency when both are missing or blank. Valid: 400-525 or 862-1000 MHz, up to 4 decimals |
+| `labels.mail_drop` / `labels.pager_mail_drop` | Mail drop flag | ❌ | Same precedence as capcode. `false` when both are missing or blank. Valid: `true` or `false` |
 | `annotations.summary` → `annotations.description` → `annotations.message` → `"Alert triggered"` | Message body | ❌ | First non-empty field in this fallback order wins |
 
 Transmit power always uses the device's default power (`settings.default_txpower`) — there is no
@@ -258,10 +258,10 @@ same ellipsis rule as `/api`.
 A failed entry sets `"success": false` and adds an `"error"` field on that result object, without
 aborting the rest of the batch:
 
-- A present but invalid capcode or frequency label rejects that alert with the reason, for example
-  `"Invalid frequency. Valid: 400-525 or 862-1000 MHz (values above 1000 are read as Hz)"`. The
-  alert is not queued, and its result has no `capcode` or `frequency`. Spaces around a label value
-  are ignored. The same rejection applies when a label is missing and the device default it falls
+- A present but invalid capcode, frequency or mail drop label rejects that alert with the reason, for example
+  `"Invalid frequency. Valid: 400-525 or 862-1000 MHz, up to 4 decimals"`. The
+  alert is not queued, and its result has no `capcode` or `frequency`. A label value
+  with spaces around it or leading zeros is invalid. The same rejection applies when a label is missing and the device default it falls
   back to (including the default power) is outside the valid ranges.
 - A full queue sets `"error": "Queue is full"`.
 
