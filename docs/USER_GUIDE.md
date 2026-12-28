@@ -135,7 +135,7 @@ The main page (`/`) is where you'll send most of your FLEX messages.
 
 3. **Frequency** (Required):
    - Transmission frequency in MHz
-   - Range: 400.0 to 1000.0 MHz
+   - Valid: 400-525 or 862-1000 MHz, up to 4 decimals
    - Common examples:
      - `931.9375` MHz (firmware default — `TX_FREQ_DEFAULT` in `config.h`)
      - `929.6625` MHz (US common)
@@ -143,7 +143,7 @@ The main page (`/`) is where you'll send most of your FLEX messages.
 
 4. **Power** (Required):
    - Transmit power in dBm
-   - Range: 0 to 20 dBm
+   - Valid: whole dBm, 2-17 or 20
    - Recommended: 10 dBm for most applications
 
 5. **Mail Drop** (Optional):
@@ -177,11 +177,13 @@ Access via `/config` or click "Configuration" link.
 - **Default Frequency**: Default transmission frequency in MHz
 - **Default TX Power**: Default transmission power in dBm
 - **Default Capcode**: Default capcode for message transmission
-- **PPM Correction**: Frequency calibration in parts per million (-50.0 to +50.0, 0.02 precision)
+- **PPM Correction**: Frequency calibration in parts per million (-50 to 50, up to 2 decimals)
   - Used to compensate for crystal oscillator inaccuracy
   - Automatically applied to all frequency settings
   - Example: Set to 4.30 to correct 4kHz offset at 932MHz
   - Kept in NVS as well: if the settings file holds 0 or an invalid value at boot, the NVS calibration is used
+- **Invalid values**: the form rejects them with an error and saves nothing
+- **Restoring a backup**: an invalid frequency, power or capcode in the file is skipped and the current value is kept
 - **Invalid stored values**: at boot, an invalid stored frequency, power or capcode is replaced with the factory
   default (931.9375 MHz, 10 dBm, 37137). IMAP accounts and ChatGPT prompts use the default frequency and capcode above
 
@@ -483,7 +485,7 @@ default it falls back to is outside these ranges.
 
 **JSON Format**: Easy to use with any programming language
 **Parameter Validation**: Server-side validation with detailed error messages
-**Multiple Formats**: Supports both MHz and Hz frequency formats
+**Frequency Format**: MHz with up to 4 decimals
 **Error Handling**: Comprehensive HTTP status codes and error responses
 **Rate Limiting**: Message queue prevents device overload (up to 25 messages)
 **Message Truncation**: Auto-truncates messages exceeding 248 characters with truncation flag in response
@@ -677,7 +679,7 @@ After factory reset, repeat the initial WiFi setup process.
 **Messages not sending**:
 1. Verify all form fields are filled correctly
 2. Check capcode format (numeric only)
-3. Ensure frequency is within valid range (400-1000 MHz)
+3. Ensure frequency is within valid range (400-525 or 862-1000 MHz)
 4. Check antenna connection
 5. If frequency appears offset in SDR: Use PPM correction in Configuration page (0.02 precision)
 

@@ -369,16 +369,13 @@ WiFi timeout retry attempt: X
 
 1. **Parameter Out of Range**:
    ```bash
-   # Frequency range: 400.0 - 1000.0 MHz
+   # Frequency: 400-525 or 862-1000 MHz, up to 4 decimals
    AT+FREQ=1200.0  # ERROR - out of range
    AT+FREQ=931.9375 # OK - within range
 
-   # Power range via AT+POWER (both devices): -9 to 20 dBm
-   AT+POWER=25     # ERROR - too high
+   # Power (both devices): whole dBm, 2-17 or 20
+   AT+POWER=18     # ERROR - not supported by the radio
    AT+POWER=10     # OK - safe value
-
-   # Note: the web interface and REST API clamp power to a narrower 0-20 dBm
-   # range (AT+POWER itself accepts down to -9 dBm)
    ```
 
 2. **Invalid Command Format**:
@@ -595,10 +592,6 @@ Message part 2 of 2
    AT+MSG=0           # ERROR - too low
    AT+MSG=5000000000  # ERROR - too high
    ```
-   Note: some of the firmware's own HTTP error messages (web UI `/send`, ChatGPT capcode
-   fields) still print a stale upper bound of `4291000000` in their text, left over from
-   before `v3.8.71` raised the real ceiling to `4297068542` — the validation logic itself
-   already uses the correct, higher bound; only the printed error string is out of date.
 
 3. **tinyflex Library Issues**:
    ```bash

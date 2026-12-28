@@ -136,6 +136,38 @@ static void test_invalid_default_rejected_when_field_absent() {
     TEST_ASSERT_EQUAL(PageError::None, page_params_resolve(explicit_ok, bad_power, &out));
 }
 
+static void test_ppm_accepted() {
+    const char* cases[] = {"2", "2.0", "2.00", "-2.50", "4.3", "0", "0.00", "50", "-50.00", "0.02"};
+    for (const char* c : cases) {
+        float out = 9.0f;
+        TEST_ASSERT_TRUE_MESSAGE(page_parse_ppm(c, &out), c);
+        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(strtof(c, nullptr), out, c);
+    }
+}
+
+static void test_invalid_ppm_keeps_the_calibration() {
+    const char* cases[] = {"abc", "", " ", "-", "--2", "+2", "2.", ".5", "2.123", "02", "2.0x", " 2.0", "2.0 ", "2,0", "50.01", "-50.01", "100", "nan", "1e1"};
+    for (const char* c : cases) {
+        float out = 2.0f;
+        TEST_ASSERT_FALSE_MESSAGE(page_parse_ppm(c, &out), c);
+        TEST_ASSERT_EQUAL_FLOAT_MESSAGE(2.0f, out, c);
+    }
+}
+
+static void test_single_field_parsers_reject_blank_and_keep_output() {
+    for (const char* c : {"", " ", "abc", "0"}) {
+        uint64_t capcode = 37137ULL;
+        float frequency = 931.9375f;
+        int8_t power = 20;
+        TEST_ASSERT_FALSE_MESSAGE(page_parse_capcode(c, &capcode), c);
+        TEST_ASSERT_FALSE_MESSAGE(page_parse_frequency(c, &frequency), c);
+        TEST_ASSERT_FALSE_MESSAGE(page_parse_power(c, &power), c);
+        TEST_ASSERT_EQUAL_UINT64(37137ULL, capcode);
+        TEST_ASSERT_EQUAL_FLOAT(931.9375f, frequency);
+        TEST_ASSERT_EQUAL_INT8(20, power);
+    }
+}
+
 static void test_predicates() {
     TEST_ASSERT_TRUE(page_power_valid(20.0f));
     TEST_ASSERT_FALSE(page_power_valid(18.0f));
@@ -169,6 +201,9 @@ int main() {
     RUN_TEST(test_mail_drop);
     RUN_TEST(test_oversized_field_rejected);
     RUN_TEST(test_invalid_default_rejected_when_field_absent);
+    RUN_TEST(test_ppm_accepted);
+    RUN_TEST(test_invalid_ppm_keeps_the_calibration);
+    RUN_TEST(test_single_field_parsers_reject_blank_and_keep_output);
     RUN_TEST(test_predicates);
     RUN_TEST(test_error_messages);
     return UNITY_END();

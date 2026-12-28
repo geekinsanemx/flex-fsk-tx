@@ -12,6 +12,7 @@
 #include "../core/hardware.h"
 #include "../core/utils.h"
 #include "../protocol/flex_protocol.h"
+#include "../protocol/page_arduino.h"
 #include "../protocol/transmission.h"
 #include "../network/network.h"
 #include "../network/wifi.h"
@@ -546,7 +547,7 @@ void handle_root() {
             "<div class='form-row'>"
             "<div class='form-group form-col'>"
             "<label for='capcode'>🎯 Capcode:</label>"
-            "<input type='number' id='capcode' name='capcode' value='" + String(settings.default_capcode) + "' min='1' max='4291000000' required>"
+            "<input type='number' id='capcode' name='capcode' value='" + String(settings.default_capcode) + "' min='1' max='4297068542' required>"
             "</div>"
             "<div class='form-group form-col'>"
             "<label for='frequency'>📻 Frequency (MHz):</label>"
@@ -554,7 +555,7 @@ void handle_root() {
             "</div>"
             "<div class='form-group form-col'>"
             "<label for='power'>⚡ TX Power (dBm):</label>"
-            "<input type='number' id='power' name='power' value='" + String(settings.default_txpower) + "' min='0' max='20' required>"
+            "<input type='number' id='power' name='power' value='" + String((int)settings.default_txpower) + "' min='2' max='20' required>"
             "</div>"
             "</div>"
 
@@ -637,7 +638,7 @@ void handle_root() {
             "    if (data.success) {"
             "      showTempMessage('✅ Message sent successfully!', 'success', 5000);"
             "    } else {"
-            "      showTempMessage('❌ Error: ' + (data.error || 'Failed to send message'), 'error', 5000);"
+            "      showTempMessage('❌ Error: ' + (data.message || 'Failed to send message'), 'error', 5000);"
             "    }"
             "  })"
             "  .catch(error => {"
@@ -664,26 +665,19 @@ void handle_send_message() {
         return;
     }
 
-    float frequency = webServer.arg("frequency").toFloat();
-    int power = webServer.arg("power").toInt();
-    uint64_t capcode = strtoull(webServer.arg("capcode").c_str(), NULL, 10);
+    String capcode_arg = webServer.arg("capcode");
+    String frequency_arg = webServer.arg("frequency");
+    String power_arg = webServer.arg("power");
+    PageInput input = {capcode_arg.c_str(), frequency_arg.c_str(), power_arg.c_str(), nullptr};
+    PageParams resolved;
+    PageError page_error = page_params_resolve(input, page_params_defaults(), &resolved);
+    if (page_error != PageError::None) {
+        webServer.send(400, "application/json", String("{\"success\":false,\"message\":\"") + page_error_message(page_error) + "\"}");
+        return;
+    }
+
     String message = webServer.arg("message");
     bool mail_drop = webServer.hasArg("mail_drop");
-
-    if (frequency < 400.0 || frequency > 1000.0) {
-        webServer.send(400, "application/json", "{\"success\":false,\"message\":\"Frequency must be between 400.0 and 1000.0 MHz\"}");
-        return;
-    }
-
-    if (power < 0 || power > 20) {
-        webServer.send(400, "application/json", "{\"success\":false,\"message\":\"TX Power must be between 0 and 20 dBm\"}");
-        return;
-    }
-
-    if (!validate_flex_capcode(capcode)) {
-        webServer.send(400, "application/json", "{\"success\":false,\"message\":\"Invalid FLEX capcode. Valid ranges: 1-1933312, 1998849-2031614, 2101249-4291000000\"}");
-        return;
-    }
 
     bool message_was_truncated = false;
     if (message.length() > MAX_FLEX_MESSAGE_LENGTH) {
@@ -691,7 +685,7 @@ void handle_send_message() {
         message_was_truncated = true;
     }
 
-    if (queue_add_message(capcode, frequency, power, mail_drop, message.c_str())) {
+    if (queue_add_message(resolved.capcode, resolved.frequency_mhz, resolved.power_dbm, mail_drop, message.c_str())) {
         String response_message;
         if (message_was_truncated) {
             if (device_state == STATE_IDLE) {

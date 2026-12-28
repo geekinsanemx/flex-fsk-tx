@@ -12,6 +12,8 @@ static constexpr uint64_t CAPCODE_LONG_MAX = 4297068542ULL;
 static constexpr size_t CAPCODE_MAX_DIGITS = 10;
 static constexpr size_t FREQUENCY_MAX_DECIMALS = 4;
 static constexpr size_t POWER_MAX_DIGITS = 2;
+static constexpr size_t PPM_MAX_DECIMALS = 2;
+static constexpr float PPM_LIMIT = 50.0f;
 
 static_assert(sizeof(BOARD_RF_BANDS) / sizeof(BOARD_RF_BANDS[0]) == 2 &&
               BOARD_RF_BANDS[0].min_mhz == 400.0f && BOARD_RF_BANDS[0].max_mhz == 525.0f &&
@@ -75,41 +77,68 @@ bool page_power_valid(double power_dbm) {
     return power_dbm == (double)BOARD_TX_POWER_HIGH_DBM;
 }
 
-static bool parse_capcode(const char* value, uint64_t* out) {
-    if (!is_whole_number(value, CAPCODE_MAX_DIGITS)) {
-        return false;
-    }
-    *out = strtoull(value, nullptr, 10);
-    return page_capcode_valid(*out);
-}
-
-static bool parse_frequency(const char* value, float* out) {
+static bool is_decimal(const char* value, size_t max_decimals) {
     size_t digits = count_digits(value);
-    if (digits == 0 || value[0] == '0') {
+    if (digits == 0 || (value[0] == '0' && digits > 1)) {
         return false;
     }
     const char* rest = value + digits;
     if (*rest == '.') {
         size_t decimals = count_digits(rest + 1);
-        if (decimals == 0 || decimals > FREQUENCY_MAX_DECIMALS) {
+        if (decimals == 0 || decimals > max_decimals) {
             return false;
         }
         rest += 1 + decimals;
     }
-    if (*rest != '\0') {
+    return *rest == '\0';
+}
+
+bool page_parse_capcode(const char* value, uint64_t* out) {
+    if (!is_whole_number(value, CAPCODE_MAX_DIGITS)) {
+        return false;
+    }
+    uint64_t capcode = strtoull(value, nullptr, 10);
+    if (!page_capcode_valid(capcode)) {
+        return false;
+    }
+    *out = capcode;
+    return true;
+}
+
+bool page_parse_frequency(const char* value, float* out) {
+    if (!is_decimal(value, FREQUENCY_MAX_DECIMALS)) {
         return false;
     }
     double frequency = strtod(value, nullptr);
+    if (!page_frequency_valid(frequency)) {
+        return false;
+    }
     *out = (float)frequency;
-    return page_frequency_valid(frequency);
+    return true;
 }
 
-static bool parse_power(const char* value, int8_t* out) {
+bool page_parse_power(const char* value, int8_t* out) {
     if (!is_whole_number(value, POWER_MAX_DIGITS)) {
         return false;
     }
-    *out = (int8_t)atoi(value);
-    return page_power_valid(*out);
+    int power = atoi(value);
+    if (!page_power_valid(power)) {
+        return false;
+    }
+    *out = (int8_t)power;
+    return true;
+}
+
+bool page_parse_ppm(const char* value, float* out) {
+    if (!is_decimal(value[0] == '-' ? value + 1 : value, PPM_MAX_DECIMALS)) {
+        return false;
+    }
+    float ppm = strtof(value, nullptr);
+    if (!(ppm >= -PPM_LIMIT && ppm <= PPM_LIMIT)) {
+        return false;
+    }
+    *out = ppm;
+    return true;
 }
 
 static bool parse_mail_drop(const char* value, bool* out) {
@@ -120,13 +149,13 @@ static bool parse_mail_drop(const char* value, bool* out) {
 PageError page_params_resolve(const PageInput& input, const PageParams& defaults, PageParams* out) {
     PageParams resolved = defaults;
 
-    if (!page_is_blank(input.capcode) && !parse_capcode(input.capcode, &resolved.capcode)) {
+    if (!page_is_blank(input.capcode) && !page_parse_capcode(input.capcode, &resolved.capcode)) {
         return PageError::Capcode;
     }
-    if (!page_is_blank(input.frequency) && !parse_frequency(input.frequency, &resolved.frequency_mhz)) {
+    if (!page_is_blank(input.frequency) && !page_parse_frequency(input.frequency, &resolved.frequency_mhz)) {
         return PageError::Frequency;
     }
-    if (!page_is_blank(input.power) && !parse_power(input.power, &resolved.power_dbm)) {
+    if (!page_is_blank(input.power) && !page_parse_power(input.power, &resolved.power_dbm)) {
         return PageError::Power;
     }
     if (!page_is_blank(input.mail_drop) && !parse_mail_drop(input.mail_drop, &resolved.mail_drop)) {
