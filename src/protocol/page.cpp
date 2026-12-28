@@ -2,7 +2,6 @@
 
 #include "../../include/boards/boards.h"
 
-#include <errno.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,9 +9,9 @@
 static constexpr uint64_t CAPCODE_SHORT_MAX = 1933312ULL;
 static constexpr uint64_t CAPCODE_LONG_MIN = 2101249ULL;
 static constexpr uint64_t CAPCODE_LONG_MAX = 4297068542ULL;
-static constexpr double FREQUENCY_HZ_THRESHOLD = 1000.0;
-static constexpr double HZ_PER_MHZ = 1000000.0;
-static constexpr size_t FIELD_MAX_LEN = 32;
+static constexpr size_t CAPCODE_MAX_DIGITS = 10;
+static constexpr size_t FREQUENCY_MAX_DECIMALS = 4;
+static constexpr size_t POWER_MAX_DIGITS = 2;
 
 static_assert(sizeof(BOARD_RF_BANDS) / sizeof(BOARD_RF_BANDS[0]) == 2 &&
               BOARD_RF_BANDS[0].min_mhz == 400.0f && BOARD_RF_BANDS[0].max_mhz == 525.0f &&
@@ -39,21 +38,17 @@ bool page_is_blank(const char* value) {
     return true;
 }
 
-static bool trim_field(const char* value, char* out) {
-    const char* start = value;
-    while (is_space(*start)) {
-        ++start;
+static size_t count_digits(const char* value) {
+    size_t count = 0;
+    while (value[count] >= '0' && value[count] <= '9') {
+        ++count;
     }
-    size_t len = strlen(start);
-    while (len > 0 && is_space(start[len - 1])) {
-        --len;
-    }
-    if (len == 0 || len >= FIELD_MAX_LEN) {
-        return false;
-    }
-    memcpy(out, start, len);
-    out[len] = '\0';
-    return true;
+    return count;
+}
+
+static bool is_whole_number(const char* value, size_t max_digits) {
+    size_t digits = count_digits(value);
+    return digits > 0 && digits <= max_digits && value[digits] == '\0' && value[0] != '0';
 }
 
 bool page_capcode_valid(uint64_t capcode) {
@@ -80,78 +75,62 @@ bool page_power_valid(double power_dbm) {
     return power_dbm == (double)BOARD_TX_POWER_HIGH_DBM;
 }
 
-static bool parse_number(const char* value, double* out) {
-    char* end = nullptr;
-    double parsed = strtod(value, &end);
-    if (end == value || *end != '\0' || !isfinite(parsed)) {
-        return false;
-    }
-    *out = parsed;
-    return true;
-}
-
 static bool parse_capcode(const char* value, uint64_t* out) {
-    for (const char* p = value; *p != '\0'; ++p) {
-        if (*p < '0' || *p > '9') {
-            return false;
-        }
-    }
-
-    char* end = nullptr;
-    errno = 0;
-    unsigned long long parsed = strtoull(value, &end, 10);
-    if (errno == ERANGE || end == value || *end != '\0') {
+    if (!is_whole_number(value, CAPCODE_MAX_DIGITS)) {
         return false;
     }
-
-    *out = (uint64_t)parsed;
-    return true;
+    *out = strtoull(value, nullptr, 10);
+    return page_capcode_valid(*out);
 }
 
 static bool parse_frequency(const char* value, float* out) {
-    double parsed = 0.0;
-    if (!parse_number(value, &parsed) || parsed <= 0.0) {
+    size_t digits = count_digits(value);
+    if (digits == 0 || value[0] == '0') {
         return false;
     }
-    if (parsed > FREQUENCY_HZ_THRESHOLD) {
-        parsed /= HZ_PER_MHZ;
+    const char* rest = value + digits;
+    if (*rest == '.') {
+        size_t decimals = count_digits(rest + 1);
+        if (decimals == 0 || decimals > FREQUENCY_MAX_DECIMALS) {
+            return false;
+        }
+        rest += 1 + decimals;
     }
-    if (!page_frequency_valid(parsed)) {
+    if (*rest != '\0') {
         return false;
     }
-    *out = (float)parsed;
-    return true;
+    double frequency = strtod(value, nullptr);
+    *out = (float)frequency;
+    return page_frequency_valid(frequency);
 }
 
 static bool parse_power(const char* value, int8_t* out) {
-    double parsed = 0.0;
-    if (!parse_number(value, &parsed) || !page_power_valid(parsed)) {
+    if (!is_whole_number(value, POWER_MAX_DIGITS)) {
         return false;
     }
-    *out = (int8_t)parsed;
-    return true;
+    *out = (int8_t)atoi(value);
+    return page_power_valid(*out);
+}
+
+static bool parse_mail_drop(const char* value, bool* out) {
+    *out = strcmp(value, "true") == 0;
+    return *out || strcmp(value, "false") == 0;
 }
 
 PageError page_params_resolve(const PageInput& input, const PageParams& defaults, PageParams* out) {
     PageParams resolved = defaults;
-    char field[FIELD_MAX_LEN];
 
-    if (!page_is_blank(input.capcode)) {
-        if (!trim_field(input.capcode, field) || !parse_capcode(field, &resolved.capcode)) {
-            return PageError::Capcode;
-        }
+    if (!page_is_blank(input.capcode) && !parse_capcode(input.capcode, &resolved.capcode)) {
+        return PageError::Capcode;
     }
-
-    if (!page_is_blank(input.frequency)) {
-        if (!trim_field(input.frequency, field) || !parse_frequency(field, &resolved.frequency_mhz)) {
-            return PageError::Frequency;
-        }
+    if (!page_is_blank(input.frequency) && !parse_frequency(input.frequency, &resolved.frequency_mhz)) {
+        return PageError::Frequency;
     }
-
-    if (!page_is_blank(input.power)) {
-        if (!trim_field(input.power, field) || !parse_power(field, &resolved.power_dbm)) {
-            return PageError::Power;
-        }
+    if (!page_is_blank(input.power) && !parse_power(input.power, &resolved.power_dbm)) {
+        return PageError::Power;
+    }
+    if (!page_is_blank(input.mail_drop) && !parse_mail_drop(input.mail_drop, &resolved.mail_drop)) {
+        return PageError::MailDrop;
     }
 
     if (!page_capcode_valid(resolved.capcode)) {
@@ -175,9 +154,11 @@ const char* page_error_message(PageError error) {
         case PageError::Capcode:
             return "Invalid capcode. Valid ranges: 1-1933312, 2101249-4297068542";
         case PageError::Frequency:
-            return "Invalid frequency. Valid: 400-525 or 862-1000 MHz (values above 1000 are read as Hz)";
+            return "Invalid frequency. Valid: 400-525 or 862-1000 MHz, up to 4 decimals";
         case PageError::Power:
             return "Invalid TX power. Valid: 2-17 or 20 dBm";
+        case PageError::MailDrop:
+            return "Invalid mail_drop. Valid: true or false";
         case PageError::None:
             return "";
     }

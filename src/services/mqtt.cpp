@@ -12,6 +12,7 @@
 #include "../protocol/transmission.h"
 #include "../protocol/flex_protocol.h"
 #include "../protocol/page_arduino.h"
+#include "../protocol/page_json.h"
 #include "../network/network.h"
 #include "../network/gsm.h"
 #include "../network/wifi.h"
@@ -106,16 +107,15 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     String id = doc["id"] | "";
     uint64_t timestamp = doc["ts"] | 0;
 
-    bool mail_drop_from_msg = !doc["mail_drop"].isNull();
-    bool mail_drop = mail_drop_from_msg ? doc["mail_drop"] : false;
-
     char capcode_buffer[24];
     char frequency_buffer[24];
     char power_buffer[24];
+    char mail_drop_buffer[24];
     PageInput input;
     input.capcode = page_json_field(doc["capcode"], capcode_buffer, sizeof(capcode_buffer));
     input.frequency = page_json_field(doc["frequency"], frequency_buffer, sizeof(frequency_buffer));
     input.power = page_json_field(doc["power"], power_buffer, sizeof(power_buffer));
+    input.mail_drop = page_json_field(doc["mail_drop"], mail_drop_buffer, sizeof(mail_drop_buffer));
     bool capcode_from_msg = !page_is_blank(input.capcode);
     bool frequency_from_msg = !page_is_blank(input.frequency);
     bool power_from_msg = !page_is_blank(input.power);
@@ -124,11 +124,12 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     PageError page_error = page_params_resolve(input, page_params_defaults(), &resolved);
     if (page_error != PageError::None) {
         const char* reason = page_error_message(page_error);
-        logMessagef("MQTT: Message rejected - %s (capcode=%.32s, frequency=%.32s, power=%.32s)",
+        logMessagef("MQTT: Message rejected - %s (capcode=%.32s, frequency=%.32s, power=%.32s, mail_drop=%.32s)",
                     reason,
                     page_is_blank(input.capcode) ? "default" : input.capcode,
                     page_is_blank(input.frequency) ? "default" : input.frequency,
-                    page_is_blank(input.power) ? "default" : input.power);
+                    page_is_blank(input.power) ? "default" : input.power,
+                    page_is_blank(input.mail_drop) ? "default" : input.mail_drop);
         mqtt_publish_status(String("Message rejected: ") + reason);
         if (id.length() > 0) {
             sendDeliveryAck(id, "failed");
@@ -193,7 +194,7 @@ static void mqtt_callback(char* topic, byte* payload, unsigned int length) {
     String activity_details = "From: " + (from.length() > 0 ? from : String("MQTT")) +
                               " | Msg: " + msg_preview;
 
-    bool tx_success = queue_add_message(capcode, frequency, power, mail_drop, paging_message.c_str());
+    bool tx_success = queue_add_message(capcode, frequency, power, resolved.mail_drop, paging_message.c_str());
 
     mqtt_log_activity("Message Received", activity_details.c_str(), tx_success,
                       frequency, capcode);
