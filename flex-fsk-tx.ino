@@ -371,7 +371,7 @@ void loop() {
     bool defer_background = at_staging &&
         ((unsigned long)(millis() - staging_since) < AT_STAGING_SUPPRESS_MAX_MS);
 
-    if (!guard_active && (mqtt_deferred_ack_payload.length() > 0 || mqtt_deferred_status_payload.length() > 0)) {
+    if (!guard_active && mqtt_deferred_status_payload.length() > 0) {
         mqtt_flush_deferred();
     }
 

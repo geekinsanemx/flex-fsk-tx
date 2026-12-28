@@ -453,7 +453,7 @@ curl -X POST http://192.168.1.100/api \
 **MQTT Bidirectional Messaging**:
 - Publish/subscribe to MQTT topics
 - Receive messages from MQTT broker and transmit via pager
-- Send pager transmission confirmations back to MQTT
+- Publish a status when a message is queued, rejected or does not fit in the queue
 
 **MQTT message fields**: `message` is required. The other fields are optional, and each accepts a
 JSON number (`true`/`false` for `mail_drop`) or the same value as text:
@@ -465,11 +465,10 @@ JSON number (`true`/`false` for `mail_drop`) or the same value as text:
 | `power` | Device default power | Whole dBm: 2-17 or 20 |
 | `mail_drop` | `false` | `true` or `false` |
 
-A field that is present but invalid rejects the whole message. Examples: a frequency of
-`600`, `931937500` or `931.93751`, or a power of `18` or `20.0`. The message is not queued. The device publishes the status
-`Message rejected: <reason>`, and a `failed` delivery ack when the payload has an `id`. A text
-value with spaces around it or leading zeros is invalid. The same rejection applies when a field is missing and the device
-default it falls back to is outside these ranges.
+A field that is present but invalid rejects the whole message. Examples: a frequency of `600`, `931937500` or
+`931.93751`, or a power of `18` or `20.0`. The message is not queued. The device publishes the status
+`Message rejected: <reason>`. A text value with spaces around it or leading zeros is invalid. The same rejection
+applies when a field is missing and the device default it falls back to is outside these ranges.
 
 **ChatGPT Scheduled Prompts**:
 - Schedule recurring ChatGPT queries
