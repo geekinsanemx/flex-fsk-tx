@@ -37,7 +37,7 @@ make check-deps   # Verify tinyflex dependency is present
 
 ## Prerequisites
 
-- C++ compiler (g++, C++11)
+- C++ compiler (g++, C++17)
 - `include/tinyflex/tinyflex.h` (already vendored at `../include/tinyflex/` in this repo)
 - Serial port access permissions
 
@@ -53,8 +53,8 @@ flex-fsk-tx --help (show this help)
 Options:
    -d, --device <dev>    Serial device (default: /dev/ttyUSB0)
    -b, --baudrate <rate> Baudrate (default: 115200)
-   -f, --frequency <MHz> Frequency in MHz (default: 916.0)
-   -p, --power <dBm>     TX power (default: 2, -9 to 20 dBm)
+   -f, --frequency <MHz> Frequency in MHz, 400-525 or 862-1000 (default: 916.0)
+   -p, --power <dBm>     TX power (default: 2, 2-17 or 20 dBm)
    -l, --loop            Loop mode: stays open receiving new lines until EOF
    -m, --maildrop        Mail Drop flag (local encoding only; ignored with -r)
    -r, --remote          Remote encoding: device encodes via AT+MSG instead of

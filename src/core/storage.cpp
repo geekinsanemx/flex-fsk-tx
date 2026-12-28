@@ -866,6 +866,8 @@ bool import_user_backup(const String& json_string, String& error_msg) {
         } else if (page_stored_ppm(flex["frequency_correction_ppm"], &temp_settings.frequency_correction_ppm)) {
             temp_core_config.frequency_correction_ppm = temp_settings.frequency_correction_ppm;
             logMessagef("RESTORE: Using backup frequency_correction_ppm: %.2f", temp_settings.frequency_correction_ppm);
+        } else {
+            logMessagef("RESTORE: Backup PPM is missing, 0 or invalid, keeping %.2f", temp_settings.frequency_correction_ppm);
         }
     }
 
