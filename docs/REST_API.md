@@ -430,7 +430,7 @@ message is marked as read or forwarded. A successful test also clears an account
 #### ChatGPT Test Prompt
 
 **Start**: `POST /chatgpt/test_prompt` with JSON `{"prompt","model","capcode","frequency","mail_drop"}`
-(`capcode`, `frequency` and `mail_drop` follow the same rules as `/api`). Returns `202 {"success":true,"queued":true}`, `400` for invalid fields,
+(`capcode`, `frequency` and `mail_drop` follow the same rules as `/api`, but `capcode` and `frequency` are required). Returns `202 {"success":true,"queued":true}`, `400` for invalid fields,
 or `409` with `{"success":false,"error":"..."}` when there is no WiFi connection (GSM transport
 active), no API key/model is configured, or a test is already running.
 
