@@ -77,6 +77,10 @@ bool page_power_valid(double power_dbm) {
     return power_dbm == (double)BOARD_TX_POWER_HIGH_DBM;
 }
 
+bool page_ppm_valid(float ppm) {
+    return ppm >= -PPM_LIMIT && ppm <= PPM_LIMIT;
+}
+
 static bool is_decimal(const char* value, size_t max_decimals) {
     size_t digits = count_digits(value);
     if (digits == 0 || (value[0] == '0' && digits > 1)) {
@@ -134,7 +138,7 @@ bool page_parse_ppm(const char* value, float* out) {
         return false;
     }
     float ppm = strtof(value, nullptr);
-    if (!(ppm >= -PPM_LIMIT && ppm <= PPM_LIMIT)) {
+    if (!page_ppm_valid(ppm)) {
         return false;
     }
     *out = ppm;

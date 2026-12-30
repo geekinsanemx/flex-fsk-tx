@@ -2,11 +2,23 @@
 
 #include "../protocol/page.h"
 
-static constexpr float PPM_LIMIT = 50.0f;
+#include <string.h>
+
+static const char* text_of(const JsonVariantConst& stored) {
+    JsonString text = stored.as<JsonString>();
+    return strlen(text.c_str()) == text.size() ? text.c_str() : "";
+}
+
+static bool is_number(const JsonVariantConst& stored) {
+    return stored.is<double>();
+}
 
 bool page_stored_capcode(const JsonVariantConst& stored, uint64_t* out) {
+    if (stored.is<const char*>()) {
+        return page_parse_capcode(text_of(stored), out);
+    }
     uint64_t capcode = stored.as<uint64_t>();
-    if ((double)capcode != stored.as<double>() || !page_capcode_valid(capcode)) {
+    if (!is_number(stored) || (double)capcode != stored.as<double>() || !page_capcode_valid(capcode)) {
         return false;
     }
     *out = capcode;
@@ -14,8 +26,11 @@ bool page_stored_capcode(const JsonVariantConst& stored, uint64_t* out) {
 }
 
 bool page_stored_frequency(const JsonVariantConst& stored, float* out) {
+    if (stored.is<const char*>()) {
+        return page_parse_frequency(text_of(stored), out);
+    }
     float frequency = stored.as<float>();
-    if (!page_frequency_valid(frequency)) {
+    if (!is_number(stored) || !page_frequency_valid(frequency)) {
         return false;
     }
     *out = frequency;
@@ -23,8 +38,16 @@ bool page_stored_frequency(const JsonVariantConst& stored, float* out) {
 }
 
 bool page_stored_power(const JsonVariantConst& stored, float* out) {
+    if (stored.is<const char*>()) {
+        int8_t parsed;
+        if (!page_parse_power(text_of(stored), &parsed)) {
+            return false;
+        }
+        *out = parsed;
+        return true;
+    }
     double power = stored.as<double>();
-    if (!page_power_valid(power)) {
+    if (!is_number(stored) || !page_power_valid(power)) {
         return false;
     }
     *out = (float)power;
@@ -32,8 +55,15 @@ bool page_stored_power(const JsonVariantConst& stored, float* out) {
 }
 
 bool page_stored_ppm(const JsonVariantConst& stored, float* out) {
-    float ppm = stored.as<float>();
-    if (ppm == 0.0f || !(ppm >= -PPM_LIMIT && ppm <= PPM_LIMIT)) {
+    float ppm = 0.0f;
+    if (stored.is<const char*>()) {
+        if (!page_parse_ppm(text_of(stored), &ppm)) {
+            return false;
+        }
+    } else if (is_number(stored)) {
+        ppm = stored.as<float>();
+    }
+    if (ppm == 0.0f || !page_ppm_valid(ppm)) {
         return false;
     }
     *out = ppm;
