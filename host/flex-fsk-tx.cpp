@@ -1403,7 +1403,7 @@ static int get_yes_no(const char *prompt, int default_yes)
     fflush(stdout);
     
     if (fgets(input, sizeof(input), stdin) == NULL) {
-        return 0;
+        return -1;
     }
     
     // Remove newline
@@ -1499,13 +1499,13 @@ static int run_configuration_wizard(int fd)
     printf("Please answer the following questions. We'll apply all settings together at the end.\n\n");
     
     // 1. Default FLEX Settings Configuration
-    int configure_defaults = get_yes_no("Configure default FLEX settings (capcode, frequency, power)?", 1);
+    int configure_defaults = get_yes_no("Configure default FLEX settings (capcode, frequency, power)?", 1) == 1;
     if (configure_defaults) {
         collect_default_configuration();
     }
     
     // 2. Network Configuration
-    int configure_wifi = get_yes_no("Configure network mode / WiFi settings?", 1);
+    int configure_wifi = get_yes_no("Configure network mode / WiFi settings?", 1) == 1;
     if (configure_wifi) {
         collect_wifi_configuration();
     }
@@ -1514,8 +1514,13 @@ static int run_configuration_wizard(int fd)
     printf("\n=== Configuration Summary ===\n");
     display_configuration_summary();
     
-    if (!get_yes_no("Apply these configuration changes?", 1)) {
-        printf("Configuration cancelled by user.\n");
+    int apply = get_yes_no("Apply these configuration changes?", 1);
+    if (apply < 0) {
+        printf("\nInput ended before the confirmation. Nothing was applied.\n");
+        return -1;
+    }
+    if (apply == 0) {
+        printf("Configuration cancelled by user. Nothing was applied.\n");
         return 0;
     }
     
@@ -1555,12 +1560,15 @@ static int run_factory_reset(int fd)
     printf("This will reset the device to factory defaults and restart it.\n");
     printf("All configuration will be lost (WiFi settings, default FLEX settings, etc.)\n\n");
 
-    if (!get_yes_no("Are you sure you want to factory reset this device?", 0)) {
-        printf("Factory reset cancelled by user.\n");
-        return 0;
+    int confirmed = get_yes_no("Are you sure you want to factory reset this device?", 0);
+    if (confirmed == 1) {
+        confirmed = get_yes_no("WARNING: This action cannot be undone. Continue with factory reset?", 0);
     }
-
-    if (!get_yes_no("WARNING: This action cannot be undone. Continue with factory reset?", 0)) {
+    if (confirmed < 0) {
+        printf("\nInput ended before the confirmation. The device was not reset.\n");
+        return -1;
+    }
+    if (confirmed == 0) {
         printf("Factory reset cancelled by user.\n");
         return 0;
     }
@@ -1644,7 +1652,7 @@ static void collect_wifi_configuration(void)
     do {
         if (get_string_input("Network mode (AUTO/WIFI/GSM/AP)", device_cfg.network_mode,
                 sizeof(device_cfg.network_mode), mode_default) < 0) {
-            continue;
+            return;
         }
         for (char *p = device_cfg.network_mode; *p; p++) *p = toupper((unsigned char)*p);
     } while (strcmp(device_cfg.network_mode, "AUTO") != 0 &&
@@ -1655,18 +1663,24 @@ static void collect_wifi_configuration(void)
 
     device_cfg.configure_wifi = 0;
     if (strcmp(device_cfg.network_mode, "WIFI") == 0 || strcmp(device_cfg.network_mode, "AUTO") == 0) {
-        device_cfg.configure_wifi = get_yes_no("Configure WiFi credentials (SSID/password)?", 1);
+        device_cfg.configure_wifi = get_yes_no("Configure WiFi credentials (SSID/password)?", 1) == 1;
     }
 
     if (device_cfg.configure_wifi) {
         const char *ssid_default = (strlen(device_cfg.wifi_ssid) > 0) ? device_cfg.wifi_ssid : "";
         while (get_string_input("WiFi SSID", device_cfg.wifi_ssid, sizeof(device_cfg.wifi_ssid), ssid_default) < 0 ||
                strlen(device_cfg.wifi_ssid) == 0) {
+            if (feof(stdin) || ferror(stdin)) {
+                return;
+            }
             printf("Please enter a valid WiFi SSID.\n");
         }
 
         while (get_string_input("WiFi Password", device_cfg.wifi_password, sizeof(device_cfg.wifi_password), "") < 0 ||
                strlen(device_cfg.wifi_password) == 0) {
+            if (feof(stdin) || ferror(stdin)) {
+                return;
+            }
             printf("Please enter a valid WiFi password.\n");
         }
     }
@@ -1882,7 +1896,6 @@ int main(int argc, char **argv)
             fprintf(stderr, "Configuration failed\n");
             goto error;
         }
-        printf("Configuration completed successfully.\n");
         goto exit;
     }
 
@@ -1893,7 +1906,6 @@ int main(int argc, char **argv)
             fprintf(stderr, "Factory reset failed\n");
             goto error;
         }
-        printf("Factory reset completed successfully.\n");
         goto exit;
     }
 
