@@ -55,6 +55,7 @@ struct ChatGPTQueryResult {
     String model;
     int http_code = 0;
     bool model_unavailable = false;
+    bool not_started = false;
     String error;
 };
 
@@ -392,6 +393,7 @@ static ChatGPTQueryResult chatgpt_run_query(const String& text, const String& ap
     result.model = model;
     if (!service_worker_tls_allowed(result.error)) {
         logMessage("CHATGPT: Query for '" + label + "' not started - " + result.error);
+        result.not_started = true;
         return result;
     }
     String response = chatgpt_query_with_fallback(text, api_key, override_model, default_model, result.model, label);
@@ -446,6 +448,15 @@ static void chatgpt_finalize_prompt(ChatGPTPrompt& prompt, int prompt_index, con
     String response = result.response;
     bool query_success = response.length() > 0;
 
+    if (result.not_started && prompt.postponed_since == 0) {
+        prompt.postponed_since = millis();
+    }
+    if (result.not_started && (unsigned long)(millis() - prompt.postponed_since) < CHATGPT_POSTPONE_MAX_MS) {
+        prompt.next_retry_time = millis() + CHATGPT_POSTPONE_MS;
+        logMessage("CHATGPT: Prompt '" + String(prompt.name) + "' postponed - not counted as an attempt");
+        return;
+    }
+
     if (!query_success && result.model_unavailable) {
         logMessage("CHATGPT: Model '" + model + "' unavailable, skipping retries for '" + String(prompt.name) + "'");
         String reason = "Model unavailable: " + model;
@@ -458,8 +469,7 @@ static void chatgpt_finalize_prompt(ChatGPTPrompt& prompt, int prompt_index, con
             }
         }
 
-        prompt.retry_count = 0;
-        prompt.next_retry_time = 0;
+        prompt.clear_retry();
         return;
     }
 
@@ -479,8 +489,7 @@ static void chatgpt_finalize_prompt(ChatGPTPrompt& prompt, int prompt_index, con
                 }
             }
 
-            prompt.retry_count = 0;
-            prompt.next_retry_time = 0;
+            prompt.clear_retry();
             return;
         } else {
             prompt.next_retry_time = millis() + 60000;
@@ -495,8 +504,7 @@ static void chatgpt_finalize_prompt(ChatGPTPrompt& prompt, int prompt_index, con
     if (queued) {
         logMessage("CHATGPT: Response queued for transmission to " + String(prompt.capcode));
         chatgpt_log_activity(prompt.name, prompt.prompt, response.c_str(), true, true, prompt.capcode, prompt.frequency, prompt_index, prompt.mail_drop, model.c_str());
-        prompt.retry_count = 0;
-        prompt.next_retry_time = 0;
+        prompt.clear_retry();
         return;
     } else {
         prompt.retry_count++;
@@ -511,8 +519,7 @@ static void chatgpt_finalize_prompt(ChatGPTPrompt& prompt, int prompt_index, con
                 queue_add_message(prompt.capcode, prompt.frequency, settings.default_txpower, prompt.mail_drop, failure_msg.c_str());
             }
 
-            prompt.retry_count = 0;
-            prompt.next_retry_time = 0;
+            prompt.clear_retry();
             return;
         } else {
             prompt.next_retry_time = millis() + 60000;
@@ -913,7 +920,7 @@ static bool chatgpt_is_time_to_execute(ChatGPTPrompt& prompt) {
         return false;
     }
 
-    if (prompt.retry_count > 0 && prompt.next_retry_time > 0) {
+    if (prompt.next_retry_time > 0) {
         long overdue = (long)(millis() - prompt.next_retry_time);
         if (overdue < 0) {
             return false;
@@ -921,8 +928,7 @@ static bool chatgpt_is_time_to_execute(ChatGPTPrompt& prompt) {
         if ((unsigned long)overdue > CHATGPT_RETRY_STALE_MS) {
             logMessage("CHATGPT: Retry for '" + String(prompt.name) + "' dropped - overdue by " +
                        String((unsigned long)overdue / 1000UL) + "s (service was paused)");
-            prompt.retry_count = 0;
-            prompt.next_retry_time = 0;
+            prompt.clear_retry();
             return false;
         }
         return true;

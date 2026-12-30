@@ -213,11 +213,14 @@ page, not here (web-only, no AT command equivalent).
   when WiFi reconnects, also when the device booted on GSM. A check interrupted by a transport
   change is retried and not counted toward the suspension limit; a ChatGPT retry that became more
   than 5 minutes overdue while paused is dropped instead of being sent late
-- **MQTT first**: MQTT has priority over IMAP and ChatGPT. While MQTT is enabled but reconnecting,
-  or when there is not enough free memory for a verified TLS connection, IMAP checks wait without
-  counting as failures and are retried with a growing delay (30 s up to 5 minutes). The log shows one
+- **MQTT first**: MQTT has priority over IMAP and ChatGPT. While MQTT is enabled but reconnecting or
+  waiting for a full transmit queue to empty, or when there is not enough free memory for a verified TLS
+  connection, IMAP checks wait without counting as failures and are retried with a growing delay (30 s up to 5 minutes). The log shows one
   `IMAP: Account N checks paused - <reason>` line (`MQTT is reconnecting and has priority` or
-  `Insufficient memory for TLS ...`) and one `checks resumed` line when they run again
+  `Insufficient memory for TLS ...`) and one `checks resumed` line when they run again.
+  A scheduled ChatGPT prompt also waits, for up to 30 minutes, without using up its 3 attempts; after that each
+  refusal counts as a failed attempt. A restart, or a change of the days, the time or the enabled state, cancels the wait.
+  A manual ChatGPT test fails with the reason
 
 **MQTT Bidirectional Messaging**:
 - **Enable/Disable**: Toggle MQTT connectivity
@@ -341,8 +344,9 @@ Access via `/status` or click "Status" link.
 **Multiple Users**:
 - Multiple people can access the interface simultaneously
 - Up to 25 messages can be queued for automatic sequential transmission
-- When the queue fills up, the device disconnects from MQTT and reconnects once the queue is empty; the remaining
-  messages wait on the broker
+- When the queue fills up, the device disconnects from MQTT and reconnects once the queue is empty. Messages
+  published with QoS 1 wait on the broker for as long as it keeps the session (1 hour by default on AWS IoT Core);
+  a broker can discard QoS 0 messages while the device is disconnected
 - No more "device busy" errors - messages are automatically queued
 
 **Offline Usage**:
