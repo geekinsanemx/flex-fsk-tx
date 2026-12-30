@@ -28,8 +28,15 @@ struct ChatGPTPrompt {
     float frequency;
     bool mail_drop;
     bool enabled;
-    uint8_t retry_count;
-    unsigned long next_retry_time;
+    uint8_t retry_count = 0;
+    unsigned long next_retry_time = 0;
+    unsigned long postponed_since = 0;
+
+    void clear_retry() {
+        retry_count = 0;
+        next_retry_time = 0;
+        postponed_since = 0;
+    }
 };
 
 struct ChatGPTConfig {

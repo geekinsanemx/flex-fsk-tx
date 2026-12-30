@@ -1053,7 +1053,6 @@ void handle_chatgpt_add_prompt() {
     newPrompt.frequency = page.frequency_mhz;
     newPrompt.mail_drop = page.mail_drop;
     newPrompt.enabled = true;
-    newPrompt.retry_count = 0;
 
     chatgpt_config.prompts.push_back(newPrompt);
     chatgpt_config.prompt_count = chatgpt_config.prompts.size();
@@ -1177,8 +1176,14 @@ void handle_chatgpt_edit_prompt() {
     strlcpy(editPrompt.prompt, sanitized.c_str(), sizeof(editPrompt.prompt));
     strlcpy(editPrompt.model, model.c_str(), sizeof(editPrompt.model));
 
+    bool schedule_changed = editPrompt.hour != hour || editPrompt.minute != minute || editPrompt.enabled != enabled;
     for (int i = 0; i < 7; i++) {
-        editPrompt.days[i] = (days & (1 << i)) != 0;
+        bool day_selected = (days & (1 << i)) != 0;
+        schedule_changed = schedule_changed || editPrompt.days[i] != day_selected;
+        editPrompt.days[i] = day_selected;
+    }
+    if (schedule_changed) {
+        editPrompt.clear_retry();
     }
 
     editPrompt.hour = hour;
@@ -1207,6 +1212,7 @@ void handle_chatgpt_toggle() {
 
     ChatGPTPrompt& prompt = chatgpt_config.prompts[index];
     prompt.enabled = !prompt.enabled;
+    prompt.clear_retry();
 
     if (chatgpt_save_config()) {
         String status = prompt.enabled ? "enabled" : "disabled";

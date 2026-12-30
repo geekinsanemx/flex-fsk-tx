@@ -716,6 +716,7 @@ the model list and Test Prompt, in the page popup.
 | `CHATGPT: Cannot execute prompt '<name>' - no default model selected and no model override set` | Default model empty (e.g. right after upgrading to v3.8.80) and the prompt uses `Default` | Pick a **Default model** in the settings card, or set a model on the prompt |
 | `CHATGPT: Model '<model>' unavailable, skipping retries for '<name>'` | OpenAI returned HTTP 404 / `model_not_found`: the model was retired, misspelled, or is not available to this API key | Choose another model; if a per-prompt model fails, the default model is tried first (`... falling back to default model '<model>'`) |
 | `CHATGPT: Query failed, HTTP code: <code>, attempt <n>/3` | Any other API or network failure; retried every minute, up to 3 attempts | Check the `CHATGPT: Error response:` line that precedes it; HTTP `-1` means connection, DNS or TLS failure |
+| `CHATGPT: Prompt '<name>' postponed - not counted as an attempt` | MQTT is reconnecting or waiting for a full queue to empty, or memory is low; the line before gives the reason | None: it runs when possible. After 30 minutes each refusal counts as a failed attempt |
 
 When **Failure notifications** is enabled, the pager receives `ChatGPT Failed: <name> - Model <model> unavailable`
 or `ChatGPT Failed: <name> - All 3 attempts failed`.
