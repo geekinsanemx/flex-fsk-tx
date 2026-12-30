@@ -101,6 +101,17 @@ static void test_invalid_numbers_rejected() {
     check_rejected(PageError::MailDrop, "mail_drop", mail_drop, sizeof(mail_drop) / sizeof(mail_drop[0]));
 }
 
+static void test_text_with_a_null_character_rejected() {
+    const char* text[] = {"\"37137\\u0000x\"", "\"\\u0000x\"", "\"\\u0000\""};
+    check_rejected(PageError::Capcode, "capcode", text, 3);
+    const char* frequency[] = {"\"931.9375\\u0000x\""};
+    check_rejected(PageError::Frequency, "frequency", frequency, 1);
+    const char* power[] = {"\"20\\u0000x\""};
+    check_rejected(PageError::Power, "power", power, 1);
+    const char* mail_drop[] = {"\"true\\u0000no\""};
+    check_rejected(PageError::MailDrop, "mail_drop", mail_drop, 1);
+}
+
 static void test_long_json_value_stays_inside_the_buffer() {
     JsonDocument doc;
     deserializeJson(doc, "[1,2,3,4,5,6,7,8,9,10,11,12,13,14]");
@@ -116,6 +127,7 @@ int main() {
     RUN_TEST(test_missing_null_and_blank_use_defaults);
     RUN_TEST(test_every_valid_frequency_number_is_accepted);
     RUN_TEST(test_invalid_numbers_rejected);
+    RUN_TEST(test_text_with_a_null_character_rejected);
     RUN_TEST(test_long_json_value_stays_inside_the_buffer);
     return UNITY_END();
 }

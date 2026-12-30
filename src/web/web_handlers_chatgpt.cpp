@@ -896,6 +896,10 @@ static bool resolve_prompt_page(const JsonDocument& doc, PageParams* page) {
     input.frequency = page_json_field(doc["frequency"], frequency_buffer, sizeof(frequency_buffer));
     input.power = nullptr;
     input.mail_drop = page_json_field(doc["mail_drop"], mail_drop_buffer, sizeof(mail_drop_buffer));
+    if (page_is_blank(input.capcode) || page_is_blank(input.frequency)) {
+        webServer.send(400, "application/json", "{\"success\":false,\"error\":\"Missing required fields\"}");
+        return false;
+    }
     PageError page_error = page_params_resolve(input, page_params_defaults(), page);
     if (page_error != PageError::None) {
         webServer.send(400, "application/json", String("{\"success\":false,\"error\":\"") + page_error_message(page_error) + "\"}");

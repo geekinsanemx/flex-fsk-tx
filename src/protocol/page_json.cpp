@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 static constexpr double DECIMAL_SCALE = 10000.0;
 static constexpr double FLOAT_TOLERANCE = 6.2e-5;
@@ -17,7 +18,8 @@ const char* page_json_field(const JsonVariantConst& value, char* buffer, size_t 
         return nullptr;
     }
     if (value.is<const char*>()) {
-        return value.as<const char*>();
+        JsonString text = value.as<JsonString>();
+        return strlen(text.c_str()) == text.size() ? text.c_str() : "(null character in text)";
     }
     if (value.is<double>() && !value.is<int64_t>() && !value.is<uint64_t>()) {
         double number = value.as<double>();
