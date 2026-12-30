@@ -181,7 +181,8 @@ Access via `/config` or click "Configuration" link.
   - Used to compensate for crystal oscillator inaccuracy
   - Automatically applied to all frequency settings
   - Example: Set to 4.30 to correct 4kHz offset at 932MHz
-  - Kept in NVS as well: if the settings file holds 0 or an invalid value at boot, the NVS calibration is used
+  - Kept in NVS as well: if the settings file holds 0 or an invalid value at boot, the NVS calibration is used.
+    An NVS calibration outside -50 to 50 is ignored
 - **Invalid values**: the form rejects them with an error and saves nothing
 - **Restoring a backup**: an invalid frequency, power or capcode in the file is skipped and the current value is kept
 - **Invalid stored values**: at boot, an invalid stored frequency, power or capcode is replaced with the factory

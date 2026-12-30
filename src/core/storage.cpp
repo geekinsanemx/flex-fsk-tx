@@ -17,6 +17,7 @@
 #endif // ENABLE_CHATGPT
 #include "../core/display.h"
 #include "../network/ntp_time.h"
+#include "../protocol/page.h"
 #include "../protocol/page_stored.h"
 #include "../../include/boards/boards.h"
 
@@ -175,6 +176,11 @@ bool load_core_config() {
     }
 
     core_config = temp_core_config;
+
+    if (!page_ppm_valid(core_config.frequency_correction_ppm)) {
+        logMessagef("CONFIG: Ignoring invalid NVS frequency_correction_ppm: %.2f", core_config.frequency_correction_ppm);
+        core_config.frequency_correction_ppm = 0.0;
+    }
 
     if (core_config.frequency_correction_ppm != 0.0) {
         settings.frequency_correction_ppm = core_config.frequency_correction_ppm;
@@ -360,6 +366,8 @@ bool load_runtime_settings() {
     }
     if (!page_stored_ppm(flex["frequency_correction_ppm"], &settings.frequency_correction_ppm)) {
         logMessagef("SETTINGS: Stored PPM is 0 or invalid, using NVS calibration: %.2f", settings.frequency_correction_ppm);
+    } else if (core_config.frequency_correction_ppm == 0.0) {
+        core_config.frequency_correction_ppm = settings.frequency_correction_ppm;
     }
 
     if (!doc["api"].isNull()) {
