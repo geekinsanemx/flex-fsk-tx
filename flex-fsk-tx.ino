@@ -489,7 +489,7 @@ void loop() {
 #ifdef ENABLE_CHATGPT
         if (boot_phase >= BOOT_COMPLETE &&
             network_available_cached &&
-            ntp_synced &&
+            system_time_initialized &&
             !chatgpt_suspended_on_gsm) {
             unsigned long current_time = millis();
             if ((current_time - last_chatgpt_check) >= CHATGPT_CHECK_INTERVAL) {
