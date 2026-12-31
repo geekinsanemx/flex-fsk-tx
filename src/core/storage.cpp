@@ -5,6 +5,7 @@
 #include "../core/tx_lock.h"
 #include <ArduinoJson.h>
 #include <esp_task_wdt.h>
+#include <nvs.h>
 
 #include "../core/config.h"
 #include "../version.h"
@@ -24,10 +25,12 @@
 static constexpr float DEFAULT_FREQUENCY_MHZ = 931.9375f;
 static constexpr uint64_t DEFAULT_CAPCODE = 37137ULL;
 static constexpr float DEFAULT_TXPOWER_DBM = 10.0f;
+static constexpr int CORE_CONFIG_READ_RETRIES = 3;
 
 CoreConfig core_config;
 DeviceSettings settings;
 Preferences preferences;
+static bool core_config_unread = true;
 
 // =============================================================================
 // CERTIFICATE STORAGE (SPIFFS)
@@ -83,15 +86,6 @@ String getCertificateStatusFromSPIFFS(const char* filename) {
     return "<span class='text-danger'>❌ Not uploaded</span>";
 }
 
-void deleteAllCertificatesFromSPIFFS() {
-    FlashGuard fg;
-    if (!fg.ok()) return;
-
-    SPIFFS.remove(MQTT_CA_CERT_FILE);
-    SPIFFS.remove(MQTT_DEVICE_CERT_FILE);
-    SPIFFS.remove(MQTT_DEVICE_KEY_FILE);
-}
-
 String getCertificateFilename(const String& certType) {
     if (certType == "mqtt_ca") return MQTT_CA_CERT_FILE;
     if (certType == "mqtt_cert") return MQTT_DEVICE_CERT_FILE;
@@ -107,13 +101,16 @@ void load_default_core_config() {
     core_config.version = CONFIG_VERSION;
     core_config.frequency_correction_ppm = 0.0;
     memset(core_config.reserved, 0, sizeof(core_config.reserved));
-
-    deleteAllCertificatesFromSPIFFS();
 }
 
 bool save_core_config() {
     FlashGuard fg;
     if (!fg.ok()) return false;
+
+    if (core_config_unread && core_config.frequency_correction_ppm == 0.0) {
+        logMessage("CONFIG: PPM 0 not saved, NVS holds a core config that could not be read");
+        return false;
+    }
 
     logMessagef("CONFIG: Saving core config - magic=0x%X, version=%d",
                   core_config.magic, core_config.version);
@@ -126,6 +123,9 @@ bool save_core_config() {
 
     size_t bytes_written = preferences.putBytes("config", &core_config, sizeof(CoreConfig));
     bool result = (bytes_written == sizeof(CoreConfig));
+    if (result) {
+        core_config_unread = false;
+    }
 
     preferences.end();
 
@@ -134,48 +134,51 @@ bool save_core_config() {
     return result;
 }
 
+static esp_err_t read_core_config(CoreConfig* out, size_t* size) {
+    nvs_handle_t handle;
+    esp_err_t result = nvs_open("flex-fsk", NVS_READONLY, &handle);
+    if (result != ESP_OK) {
+        return result;
+    }
+    *size = sizeof(CoreConfig);
+    result = nvs_get_blob(handle, "config", out, size);
+    nvs_close(handle);
+    return result;
+}
+
 bool load_core_config() {
     FlashGuard fg;
     if (!fg.ok()) return false;
 
-    if (!preferences.begin("flex-fsk", true)) {
-        logMessage("CONFIG: Failed to open preferences for reading, using defaults");
+    CoreConfig temp_core_config = {};
+    size_t bytes_read = 0;
+    esp_err_t result = read_core_config(&temp_core_config, &bytes_read);
+    for (int retry = 0; retry < CORE_CONFIG_READ_RETRIES && result != ESP_OK && result != ESP_ERR_NVS_NOT_FOUND; retry++) {
+        delay(50);
+        result = read_core_config(&temp_core_config, &bytes_read);
+    }
+
+    if (result == ESP_ERR_NVS_NOT_FOUND) {
+        logMessage("CONFIG: No core config in NVS, using defaults");
         load_default_core_config();
+        core_config_unread = false;
         save_core_config();
         return false;
     }
 
-    CoreConfig temp_core_config;
-    size_t bytes_read = preferences.getBytes("config", &temp_core_config, sizeof(CoreConfig));
-    preferences.end();
-
-    logMessagef("CONFIG: Loading core config - bytes_read=%d, expected=%d", bytes_read, sizeof(CoreConfig));
-
-    if (bytes_read != sizeof(CoreConfig)) {
-        logMessage("CONFIG: Core config size mismatch, using defaults");
+    if (result != ESP_OK || bytes_read != sizeof(CoreConfig) || temp_core_config.magic != CONFIG_MAGIC ||
+        temp_core_config.version != CONFIG_VERSION) {
+        logMessagef("CONFIG: Core config not usable (error=0x%X, bytes=%u, magic=0x%X, version=%u), using defaults and keeping NVS",
+                    (unsigned)result, (unsigned)bytes_read, (unsigned)temp_core_config.magic, (unsigned)temp_core_config.version);
         load_default_core_config();
-        save_core_config();
         return false;
     }
 
-    logMessagef("CONFIG: Loaded core config - magic=0x%X (expected 0x%X), version=%d, freq_correction=%.2f ppm",
-                  temp_core_config.magic, CONFIG_MAGIC, temp_core_config.version, temp_core_config.frequency_correction_ppm);
-
-    if (temp_core_config.magic != CONFIG_MAGIC) {
-        logMessage("CONFIG: Invalid magic number, using defaults");
-        load_default_core_config();
-        save_core_config();
-        return false;
-    }
-
-    if (temp_core_config.version != CONFIG_VERSION) {
-        logMessagef("CONFIG: Core config version mismatch (found %d, expected %d), using factory defaults", temp_core_config.version, CONFIG_VERSION);
-        load_default_core_config();
-        save_core_config();
-        return false;
-    }
+    logMessagef("CONFIG: Loaded core config - version=%u, freq_correction=%.2f ppm",
+                (unsigned)temp_core_config.version, temp_core_config.frequency_correction_ppm);
 
     core_config = temp_core_config;
+    core_config_unread = false;
 
     if (!page_ppm_valid(core_config.frequency_correction_ppm)) {
         logMessagef("CONFIG: Ignoring invalid NVS frequency_correction_ppm: %.2f", core_config.frequency_correction_ppm);
@@ -368,6 +371,9 @@ bool load_runtime_settings() {
         logMessagef("SETTINGS: Stored PPM is 0 or invalid, using NVS calibration: %.2f", settings.frequency_correction_ppm);
     } else if (core_config.frequency_correction_ppm == 0.0) {
         core_config.frequency_correction_ppm = settings.frequency_correction_ppm;
+        if (!core_config_unread) {
+            save_core_config();
+        }
     }
 
     if (!doc["api"].isNull()) {
@@ -744,6 +750,10 @@ bool import_user_backup(const String& json_string, String& error_msg) {
     if (stored_checksum != calculated_checksum) {
         error_msg = "Checksum validation failed - file may be corrupted";
         return false;
+    }
+
+    if (core_config_unread && core_config.frequency_correction_ppm == 0.0) {
+        load_core_config();
     }
 
     JsonObject cfg = doc["config"];

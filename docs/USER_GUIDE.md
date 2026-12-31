@@ -182,7 +182,7 @@ Access via `/config` or click "Configuration" link.
   - Automatically applied to all frequency settings
   - Example: Set to 4.30 to correct 4kHz offset at 932MHz
   - Kept in NVS as well: if the settings file holds 0 or an invalid value at boot, the NVS calibration is used.
-    An NVS calibration outside -50 to 50 is ignored
+    An NVS calibration outside -50 to 50 is ignored. If NVS cannot be read, its content is left untouched
 - **Invalid values**: the form rejects them with an error and saves nothing
 - **Restoring a backup**: an invalid frequency, power or capcode in the file is skipped and the current value is kept
 - **Invalid stored values**: at boot, an invalid stored frequency, power or capcode is replaced with the factory
@@ -258,9 +258,9 @@ page, not here (web-only, no AT command equivalent).
 - **RFC 3164 Format**: Standard syslog message format
 
 **System Settings**:
-- **Factory Reset**: Reset all settings to defaults (clears NVS and SPIFFS)
+- **Factory Reset**: Reset all settings to defaults (formats SPIFFS; the PPM calibration in NVS is kept)
 - **Restart Device**: Reboot the device
-- **Save Configuration**: Save current settings to NVS
+- **Save Configuration**: Save current settings to SPIFFS, and the PPM calibration also to NVS
 - **Backup/Restore**: Download/upload complete device configuration as JSON
 
 **System Alerts**:
@@ -622,15 +622,15 @@ AT+DEVICE?        # Check overall device/network/API/Grafana status
 - Clearing IMAP/MQTT/ChatGPT settings
 
 **How to Reset**:
-1. **Via Web Interface**: Status page → Factory Reset button (clears NVS + SPIFFS)
+1. **Via Web Interface**: Status page → Factory Reset button
 2. **Via AT Commands**: Send `AT+FACTORYRESET`
 3. **Via Hardware**: Hold BOOT button for 30 seconds
 
 **What Gets Reset**:
-- All NVS settings (WiFi, FLEX, API)
-- All SPIFFS files (IMAP, MQTT certificates, ChatGPT prompts)
+- All SPIFFS files: settings (WiFi, FLEX, API), IMAP, MQTT certificates, ChatGPT prompts and the log
 - Device returns to AP mode with MAC-based password
 - All integration settings cleared
+- The PPM calibration is kept: it is also stored in NVS, which the reset does not erase
 
 After factory reset, repeat the initial WiFi setup process.
 

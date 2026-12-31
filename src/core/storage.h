@@ -70,7 +70,6 @@ String loadCertificateFromSPIFFS(const char* filename);
 bool saveCertificateToSPIFFS(const char* filename, const String& cert);
 bool certificateExistsInSPIFFS(const char* filename);
 String getCertificateStatusFromSPIFFS(const char* filename);
-void deleteAllCertificatesFromSPIFFS();
 String getCertificateFilename(const String& certType);
 
 // =============================================================================
