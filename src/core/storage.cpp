@@ -4,6 +4,7 @@
 
 #include "../core/tx_lock.h"
 #include <ArduinoJson.h>
+#include <esp_mac.h>
 #include <esp_task_wdt.h>
 #include <nvs.h>
 
@@ -30,7 +31,6 @@ static constexpr int CORE_CONFIG_READ_RETRIES = 3;
 CoreConfig core_config;
 DeviceSettings settings;
 Preferences preferences;
-static bool core_config_unread = true;
 
 // =============================================================================
 // CERTIFICATE STORAGE (SPIFFS)
@@ -103,14 +103,9 @@ void load_default_core_config() {
     memset(core_config.reserved, 0, sizeof(core_config.reserved));
 }
 
-bool save_core_config() {
+static bool save_core_config() {
     FlashGuard fg;
     if (!fg.ok()) return false;
-
-    if (core_config_unread && core_config.frequency_correction_ppm == 0.0) {
-        logMessage("CONFIG: PPM 0 not saved, NVS holds a core config that could not be read");
-        return false;
-    }
 
     logMessagef("CONFIG: Saving core config - magic=0x%X, version=%d",
                   core_config.magic, core_config.version);
@@ -123,15 +118,32 @@ bool save_core_config() {
 
     size_t bytes_written = preferences.putBytes("config", &core_config, sizeof(CoreConfig));
     bool result = (bytes_written == sizeof(CoreConfig));
-    if (result) {
-        core_config_unread = false;
-    }
 
     preferences.end();
 
     logMessagef("CONFIG: Preferences write: %s (%d bytes)", result ? "SUCCESS" : "FAILED", bytes_written);
 
     return result;
+}
+
+bool save_calibration(float ppm) {
+    CoreConfig previous = core_config;
+    core_config.frequency_correction_ppm = ppm;
+    if (!save_core_config()) {
+        core_config = previous;
+        return false;
+    }
+    settings.frequency_correction_ppm = ppm;
+    logMessagef("CONFIG: PPM calibration saved to NVS: %.2f", ppm);
+    return true;
+}
+
+static String backup_device_id() {
+    uint8_t mac[6];
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    char id[5];
+    snprintf(id, sizeof(id), "%02X%02X", mac[4], mac[5]);
+    return String(id);
 }
 
 static esp_err_t read_core_config(CoreConfig* out, size_t* size) {
@@ -161,8 +173,6 @@ bool load_core_config() {
     if (result == ESP_ERR_NVS_NOT_FOUND) {
         logMessage("CONFIG: No core config in NVS, using defaults");
         load_default_core_config();
-        core_config_unread = false;
-        save_core_config();
         return false;
     }
 
@@ -178,7 +188,6 @@ bool load_core_config() {
                 (unsigned)temp_core_config.version, temp_core_config.frequency_correction_ppm);
 
     core_config = temp_core_config;
-    core_config_unread = false;
 
     if (!page_ppm_valid(core_config.frequency_correction_ppm)) {
         logMessagef("CONFIG: Ignoring invalid NVS frequency_correction_ppm: %.2f", core_config.frequency_correction_ppm);
@@ -225,7 +234,6 @@ bool save_runtime_settings() {
     flex["default_frequency"] = settings.default_frequency;
     flex["default_capcode"] = String(settings.default_capcode);
     flex["default_txpower"] = settings.default_txpower;
-    flex["frequency_correction_ppm"] = settings.frequency_correction_ppm;
 
     JsonObject api = doc["api"].to<JsonObject>();
     api["enabled"] = settings.api_enabled;
@@ -289,9 +297,6 @@ bool save_runtime_settings() {
         net["gateway"] = String(stored_networks[i].gateway[0]) + "." + String(stored_networks[i].gateway[1]) + "." + String(stored_networks[i].gateway[2]) + "." + String(stored_networks[i].gateway[3]);
         net["dns"] = String(stored_networks[i].dns[0]) + "." + String(stored_networks[i].dns[1]) + "." + String(stored_networks[i].dns[2]) + "." + String(stored_networks[i].dns[3]);
     }
-
-    core_config.frequency_correction_ppm = settings.frequency_correction_ppm;
-    save_core_config();
 
     if (serializeJson(doc, file) == 0) {
         logMessage("SETTINGS: Failed to write settings JSON");
@@ -367,13 +372,9 @@ bool load_runtime_settings() {
     if (!page_stored_power(flex["default_txpower"], &settings.default_txpower)) {
         logMessagef("SETTINGS: Invalid stored TX power, using %.0f dBm", settings.default_txpower);
     }
-    if (!page_stored_ppm(flex["frequency_correction_ppm"], &settings.frequency_correction_ppm)) {
-        logMessagef("SETTINGS: Stored PPM is 0 or invalid, using NVS calibration: %.2f", settings.frequency_correction_ppm);
-    } else if (core_config.frequency_correction_ppm == 0.0) {
-        core_config.frequency_correction_ppm = settings.frequency_correction_ppm;
-        if (!core_config_unread) {
-            save_core_config();
-        }
+    float old_ppm = settings.frequency_correction_ppm;
+    if (page_stored_ppm(flex["frequency_correction_ppm"], &old_ppm) && old_ppm != settings.frequency_correction_ppm) {
+        logMessagef("SETTINGS: Ignoring PPM %.2f from an older settings file, NVS has %.2f", old_ppm, settings.frequency_correction_ppm);
     }
 
     if (!doc["api"].isNull()) {
@@ -521,9 +522,7 @@ void load_default_settings() {
     settings.default_frequency = DEFAULT_FREQUENCY_MHZ;
     settings.default_capcode = DEFAULT_CAPCODE;
     settings.default_txpower = DEFAULT_TXPOWER_DBM;
-    settings.frequency_correction_ppm = (core_config.frequency_correction_ppm != 0.0)
-        ? core_config.frequency_correction_ppm
-        : 0.0;
+    settings.frequency_correction_ppm = core_config.frequency_correction_ppm;
 
     settings.api_enabled = true;
     settings.http_port = 80;
@@ -580,6 +579,7 @@ String export_user_backup() {
     JsonDocument doc;
 
     doc["version"] = "v" FIRMWARE_VERSION;
+    doc["device_id"] = backup_device_id();
     doc["timestamp"] = getLocalTimestamp();
 
     JsonObject cfg = doc["config"].to<JsonObject>();
@@ -720,10 +720,10 @@ String export_user_backup() {
     return json_string;
 }
 
-bool import_user_backup(const String& json_string, String& error_msg) {
+bool import_user_backup(const String& json_string, String& message) {
     FlashGuard fg;
     if (!fg.ok()) {
-        error_msg = "Flash busy - RF transmission in progress";
+        message = "Flash busy - RF transmission in progress";
         return false;
     }
 
@@ -731,12 +731,12 @@ bool import_user_backup(const String& json_string, String& error_msg) {
     DeserializationError error = deserializeJson(doc, json_string);
 
     if (error) {
-        error_msg = "Invalid JSON format: " + String(error.c_str());
+        message = "Invalid JSON format: " + String(error.c_str());
         return false;
     }
 
     if (doc["checksum"].isNull() || doc["config"].isNull()) {
-        error_msg = "Missing required fields in backup file";
+        message = "Missing required fields in backup file";
         return false;
     }
 
@@ -748,16 +748,22 @@ bool import_user_backup(const String& json_string, String& error_msg) {
     String calculated_checksum = calculate_crc32(temp_json);
 
     if (stored_checksum != calculated_checksum) {
-        error_msg = "Checksum validation failed - file may be corrupted";
+        message = "Checksum validation failed - file may be corrupted";
         return false;
     }
 
-    if (core_config_unread && core_config.frequency_correction_ppm == 0.0) {
-        load_core_config();
+    JsonObject cfg = doc["config"];
+    float backup_ppm = 0.0;
+    if (page_stored_ppm(cfg["flex"]["frequency_correction_ppm"], &backup_ppm)) {
+        if (doc["device_id"].as<String>() != backup_device_id()) {
+            message = "PPM calibration not restored: the backup does not identify this device";
+            logMessage("RESTORE: " + message);
+        } else if (!save_calibration(backup_ppm)) {
+            message = "Failed to save the PPM calibration";
+            return false;
+        }
     }
 
-    JsonObject cfg = doc["config"];
-    CoreConfig temp_core_config = core_config;
     DeviceSettings temp_settings = settings;
 #ifdef ENABLE_GSM
     GSMConfig temp_gsm = gsm_config;
@@ -878,13 +884,6 @@ bool import_user_backup(const String& json_string, String& error_msg) {
             logMessagef("RESTORE: Invalid capcode in backup, keeping %llu", temp_settings.default_capcode);
         if (!flex["default_txpower"].isNull() && !page_stored_power(flex["default_txpower"], &temp_settings.default_txpower))
             logMessagef("RESTORE: Invalid TX power in backup, keeping %.0f dBm", temp_settings.default_txpower);
-        if (core_config.frequency_correction_ppm != 0.0) {
-            temp_settings.frequency_correction_ppm = core_config.frequency_correction_ppm;
-            logMessagef("RESTORE: Using NVS frequency_correction_ppm: %.2f (ignoring backup)", core_config.frequency_correction_ppm);
-        } else if (page_stored_ppm(flex["frequency_correction_ppm"], &temp_settings.frequency_correction_ppm)) {
-            temp_core_config.frequency_correction_ppm = temp_settings.frequency_correction_ppm;
-            logMessagef("RESTORE: Using backup frequency_correction_ppm: %.2f", temp_settings.frequency_correction_ppm);
-        }
     }
 
     if (!cfg["rf_amplifier"].isNull()) {
@@ -1044,7 +1043,6 @@ bool import_user_backup(const String& json_string, String& error_msg) {
         }
     }
 
-    core_config = temp_core_config;
     settings = temp_settings;
 #ifdef ENABLE_GSM
     gsm_config = temp_gsm;
