@@ -122,9 +122,9 @@ The main page (`/`) is where you'll send most of your FLEX messages.
 **Message Form Fields**:
 
 1. **Capcode** (Required):
-   - Target pager capcode (7-10 digits)
+   - Target pager capcode (up to 10 digits)
    - Valid ranges: 1-1933312, 2101249-4297068542
-   - Examples: `1234567`, `8901234567`
+   - Examples: `1234567`, `4297068542`
 
 2. **Message** (Required):
    - Text message to send (up to 248 characters - auto-truncated if longer)
@@ -183,7 +183,8 @@ Access via `/config` or click "Configuration" link.
   - Example: Set to 4.30 to correct 4kHz offset at 932MHz
   - Kept in NVS as well: if the settings file holds 0 or an invalid value at boot, the NVS calibration is used
 - **Invalid values**: the form rejects them with an error and saves nothing
-- **Restoring a backup**: an invalid frequency, power or capcode in the file is skipped and the current value is kept
+- **Restoring a backup**: an invalid frequency, power or capcode in the file is skipped and the current value is kept.
+  The PPM in the file is used only if the device has no calibration in NVS
 - **Invalid stored values**: at boot, an invalid stored frequency, power or capcode is replaced with the factory
   default (931.9375 MHz, 10 dBm, 37137). IMAP accounts and ChatGPT prompts use the default frequency and capcode above
 

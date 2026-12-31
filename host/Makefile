@@ -18,9 +18,13 @@ INSTALL_DIR = /usr/local/bin
 TINYFLEX_DIR = ../include/tinyflex
 TINYFLEX_HEADER = $(TINYFLEX_DIR)/tinyflex.h
 
+# Page validation shared with the firmware
+PAGE_DIR = ../src/protocol
+PAGE_FLAGS = -std=c++17 -DTTGO_LORA32_V21
+
 # Source and object files
 SOURCES = flex-fsk-tx.cpp
-OBJECTS = $(OBJ_DIR)/flex-fsk-tx.o
+OBJECTS = $(OBJ_DIR)/flex-fsk-tx.o $(OBJ_DIR)/page.o
 TARGET = $(BIN_DIR)/flex-fsk-tx
 
 # Include paths
@@ -40,9 +44,13 @@ $(TARGET): $(OBJECTS)
 	@echo "Build complete: $(TARGET)"
 
 # Compile main application (depends on tinyflex header)
-$(OBJ_DIR)/flex-fsk-tx.o: flex-fsk-tx.cpp $(TINYFLEX_HEADER)
+$(OBJ_DIR)/flex-fsk-tx.o: flex-fsk-tx.cpp $(TINYFLEX_HEADER) $(PAGE_DIR)/page.h
 	@echo "Compiling flex-fsk-tx.cpp..."
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
+
+$(OBJ_DIR)/page.o: $(PAGE_DIR)/page.cpp $(PAGE_DIR)/page.h ../include/boards/boards.h
+	@echo "Compiling page.cpp..."
+	$(CXX) $(CXXFLAGS) $(PAGE_FLAGS) -c $< -o $@
 
 # Install target
 install: $(TARGET)
