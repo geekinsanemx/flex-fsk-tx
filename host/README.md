@@ -108,7 +108,7 @@ the message without mail drop.
 Collects and applies, over the AT interface only: default FLEX settings (capcode, frequency,
 power via `AT+FLEX`), and network mode plus WiFi credentials (via `AT+NETWORK`/`AT+WIFI`). Every
 setting auto-saves on the device — there is no separate save step. Restarts the device once
-applied.
+applied. In the FLEX settings, Enter leaves the value unchanged and sends nothing for it.
 
 ### Factory reset
 

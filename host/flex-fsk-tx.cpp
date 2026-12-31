@@ -131,7 +131,7 @@ static struct device_config device_cfg = {};
 
 // Forward declarations for configuration functions
 static void collect_wifi_configuration(void);
-static void collect_default_configuration(void);
+static void collect_default_configuration(uint64_t current_capcode, double current_frequency, int current_power);
 static void display_configuration_summary(void);
 static int apply_wifi_configuration(int fd);
 static int apply_default_configuration(int fd);
@@ -739,6 +739,15 @@ static int at_set_flex_power(int fd, int power)
 }
 
 /**
+ * @brief Find the text that follows a label in a device response, or NULL if the label is missing.
+ */
+static const char *find_response_value(const char *response, const char *label)
+{
+    const char *start = strstr(response, label);
+    return start ? start + strlen(label) : NULL;
+}
+
+/**
  * @brief Query default capcode/frequency/power using AT+FLEX?
  * Relies on at_read_response() appending (not overwriting) successive
  * "+FLEX_*" data lines, since this command replies with three of them.
@@ -752,16 +761,16 @@ static int at_query_flex_settings(int fd, uint64_t *capcode, double *frequency, 
         return -1;
     }
 
-    char *capcode_start = strstr(response, "+FLEX_CAPCODE: ");
-    char *freq_start = strstr(response, "+FLEX_FREQUENCY: ");
-    char *power_start = strstr(response, "+FLEX_POWER: ");
+    const char *capcode_start = find_response_value(response, "+FLEX_CAPCODE: ");
+    const char *freq_start = find_response_value(response, "+FLEX_FREQUENCY: ");
+    const char *power_start = find_response_value(response, "+FLEX_POWER: ");
     if (!capcode_start || !freq_start || !power_start) {
         return -1;
     }
 
-    *capcode = strtoull(capcode_start + 16, NULL, 10);
-    *frequency = atof(freq_start + 18);
-    *power = atoi(power_start + 13);
+    *capcode = strtoull(capcode_start, NULL, 10);
+    *frequency = atof(freq_start);
+    *power = atoi(power_start);
     return 0;
 }
 
@@ -1500,8 +1509,14 @@ static int run_configuration_wizard(int fd)
     
     // 1. Default FLEX Settings Configuration
     int configure_defaults = get_yes_no("Configure default FLEX settings (capcode, frequency, power)?", 1) == 1;
+    uint64_t current_capcode = device_cfg.default_capcode;
+    double current_frequency = device_cfg.default_frequency;
+    int current_power = device_cfg.default_power;
+    device_cfg.default_capcode = 0;
+    device_cfg.default_frequency = 0;
+    device_cfg.default_power = 0;
     if (configure_defaults) {
-        collect_default_configuration();
+        collect_default_configuration(current_capcode, current_frequency, current_power);
     }
     
     // 2. Network Configuration
@@ -1691,33 +1706,43 @@ static void collect_wifi_configuration(void)
 /**
  * @brief Collect default FLEX configuration from user.
  */
-static void collect_default_configuration(void)
+static void collect_default_configuration(uint64_t current_capcode, double current_frequency, int current_power)
 {
     printf("\n--- Default FLEX Settings Configuration ---\n");
     printf("These settings will be stored in EEPROM as defaults for new transmissions.\n");
-    
+    printf("Press Enter to leave a setting unchanged.\n");
+
     char buffer[64];
-    int status;
 
-    uint64_t capcode = page_capcode_valid(device_cfg.default_capcode) ? device_cfg.default_capcode : 1234567;
     do {
-        printf("Default Capcode [%" PRIu64 "]: ", capcode);
-        status = read_input_line(buffer, sizeof(buffer));
-    } while (status == 0 && !page_parse_capcode(buffer, &capcode) && printf("%s\n", page_error_message(PageError::Capcode)));
-    device_cfg.default_capcode = capcode;
+        if (page_capcode_valid(current_capcode)) {
+            printf("Default Capcode [%" PRIu64 "]: ", current_capcode);
+        } else {
+            printf("Default Capcode [current value not available]: ");
+        }
+    } while (read_input_line(buffer, sizeof(buffer)) == 0 && !page_parse_capcode(buffer, &device_cfg.default_capcode) &&
+             printf("%s\n", page_error_message(PageError::Capcode)));
 
-    float frequency = page_frequency_valid(device_cfg.default_frequency) ? (float)device_cfg.default_frequency : 929.6625f;
+    float frequency = 0;
     do {
-        printf("Default Frequency (MHz) [%.4f]: ", frequency);
-        status = read_input_line(buffer, sizeof(buffer));
-    } while (status == 0 && !page_parse_frequency(buffer, &frequency) && printf("%s\n", page_error_message(PageError::Frequency)));
+        if (page_frequency_valid(current_frequency)) {
+            printf("Default Frequency (MHz) [%.4f]: ", current_frequency);
+        } else {
+            printf("Default Frequency (MHz) [current value not available]: ");
+        }
+    } while (read_input_line(buffer, sizeof(buffer)) == 0 && !page_parse_frequency(buffer, &frequency) &&
+             printf("%s\n", page_error_message(PageError::Frequency)));
     device_cfg.default_frequency = frequency;
 
-    int8_t power = page_power_valid(device_cfg.default_power) ? (int8_t)device_cfg.default_power : 2;
+    int8_t power = 0;
     do {
-        printf("Default TX Power (dBm) [%d]: ", power);
-        status = read_input_line(buffer, sizeof(buffer));
-    } while (status == 0 && !page_parse_power(buffer, &power) && printf("%s\n", page_error_message(PageError::Power)));
+        if (page_power_valid(current_power)) {
+            printf("Default TX Power (dBm) [%d]: ", current_power);
+        } else {
+            printf("Default TX Power (dBm) [current value not available]: ");
+        }
+    } while (read_input_line(buffer, sizeof(buffer)) == 0 && !page_parse_power(buffer, &power) &&
+             printf("%s\n", page_error_message(PageError::Power)));
     device_cfg.default_power = power;
 
     printf("✓ Default FLEX configuration collected.\n");
