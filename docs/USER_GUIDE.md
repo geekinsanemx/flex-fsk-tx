@@ -187,8 +187,8 @@ Access via `/config` or click "Configuration" link.
     the log shows it
 - **Invalid values**: the form rejects them with an error and saves nothing
 - **Restoring a backup**: an invalid frequency, power or capcode in the file is skipped and the current value is kept.
-  The PPM is restored only from a backup of the same device: the file holds the last 4 digits of its MAC address,
-  the same as in `FLEX_XXXX`. With a backup of another device, or an older one without those digits, the current PPM
+  The PPM is restored only from a backup of the same device: the file holds its full MAC address.
+  With a backup of another device, or an older one without the full MAC address, the current PPM
   is kept and the page says so
 - **Invalid stored values**: at boot, an invalid stored frequency, power or capcode is replaced with the factory
   default (931.9375 MHz, 10 dBm, 37137). IMAP accounts and ChatGPT prompts use the default frequency and capcode above
