@@ -967,9 +967,9 @@ curl -s -u admin:passw0rd http://DEVICE_IP/download_logs | grep -i "error\|fail\
 - RTC-equipped devices get real timestamps immediately at boot
 
 **Log File Details**:
-- File: `/serial.log` on SPIFFS
-- Max size: 64KB (`MAX_LOG_FILE_SIZE`, `config.h`) — auto-truncates, keeping the last 32KB
-  (`LOG_TRUNCATE_SIZE`)
+- Files: `/serial.log` and `/serial.old.log` on SPIFFS
+- Max size: two files of up to 256 KB each, or a quarter of SPIFFS if it is smaller. When `/serial.log` is full it becomes
+  `/serial.old.log` and replaces the previous one
 - Survives reboots (persistent across power cycles)
 - All logging consolidated through `logMessage()` function
 

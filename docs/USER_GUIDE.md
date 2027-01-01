@@ -312,13 +312,15 @@ Access via `/status` or click "Status" link.
   - Severity filter level
 
 **Persistent Device Logs**:
-- Reads from persistent SPIFFS log file (`/serial.log`)
-- Displays configurable number of log lines (10-500, default 100)
+- Kept in SPIFFS in two files of up to 256 KB each, or a quarter of SPIFFS if it is smaller. When `/serial.log` is full it becomes
+  `/serial.old.log` and replaces the previous one
+- Displays the last 10-100 lines (default 100)
 - Chronological order (oldest → newest) with auto-scroll to bottom
 - **Live Logs Toggle**: Enable/disable automatic log polling
 - **Refresh Interval**: Configurable 1-60 seconds (default 5s), applies immediately
-- **Lines Count**: Adjustable 10-500 lines, refreshes display immediately on change
-- **Download Button**: Download full log file for offline analysis
+- **Lines Count**: Adjustable 10-100 lines, refreshes display immediately on change
+- **View all**: Open the complete log, both files in order, in a new tab
+- **Download Button**: Download the complete log for offline analysis
 - Scrollable container (500px max-height)
 - Timestamps: `YYYY-MM-DD HH:MM:SS` (or `0000-00-00 HH:MM:SS` before time sync)
 
@@ -375,7 +377,8 @@ AT+STATUS?            # Check device status
 AT+FREQPPM=4.30       # Set PPM correction (0.02 precision)
 AT+LOGS?              # View last 25 log lines
 AT+LOGS?50            # View last 50 log lines
-AT+RMLOG              # Delete log file
+AT+LOGS?ALL           # View the complete log
+AT+RMLOG              # Delete the log files
 ```
 
 **When to Use AT Commands**:

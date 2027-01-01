@@ -385,18 +385,20 @@ is simply an empty array) — there is no 404 case for this endpoint.
 
 **Endpoint**: `GET /download_logs`
 
-Downloads the complete `/serial.log` file from SPIFFS. Requires HTTP Basic Auth.
+Downloads the complete log from SPIFFS: `/serial.old.log` followed by `/serial.log`. With `?view=1` the browser shows
+it instead of saving it. Pages can be transmitted during the download. Requires HTTP Basic Auth.
 
 ```bash
 curl -s -u admin:passw0rd http://DEVICE_IP/download_logs -o serial.log
 ```
 
 **Response**: Raw text file with `Content-Disposition: attachment; filename="serial.log"` (HTTP
-200), or `404 "Log file not found"` (plain text, not JSON) if `/serial.log` doesn't exist yet.
+200), or `404 "Log file not found"` (plain text, not JSON) if there is no log yet.
 
 **Log File Specifications**:
-- **File**: `/serial.log` on SPIFFS
-- **Max Size**: 64KB (`MAX_LOG_FILE_SIZE`, `config.h`) — auto-truncates, keeping the last 32KB (`LOG_TRUNCATE_SIZE`)
+- **Files**: `/serial.log` and `/serial.old.log` on SPIFFS
+- **Max Size**: two files of up to 256 KB each, or a quarter of SPIFFS if it is smaller. When `/serial.log` is full it becomes
+  `/serial.old.log` and replaces the previous one
 - **Timestamp Format (pre-NTP/RTC)**: `0000-00-00 HH:MM:SS`
 - **Timestamp Format (post-NTP/RTC)**: `YYYY-MM-DD HH:MM:SS`
 - **Order**: Chronological (oldest → newest)

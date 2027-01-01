@@ -415,6 +415,7 @@ void handle_device_status() {
     chunk += "<span style='font-size:0.9em;'>Lines:</span>";
     chunk += "<input type='number' id='lines-count' value='100' min='10' max='100' style='width:60px;padding:4px 6px;border:1px solid var(--theme-border);border-radius:4px;background-color:var(--theme-input);color:var(--theme-text);' onblur='updateLinesToShow()'>";
     chunk += "</label>";
+    chunk += "<a href='/download_logs?view=1' target='_blank'><button style='padding:6px 10px;font-size:0.8em;background-color:#6c757d;color:white;border-radius:4px;border:none;cursor:pointer;'>📄 View all</button></a>";
     chunk += "<a href='/download_logs' download='serial.log'><button style='padding:6px 10px;font-size:0.8em;background-color:#007bff;color:white;border-radius:4px;border:none;cursor:pointer;'>📥 Download</button></a>";
     chunk += "</div>";
     chunk += "</div>";
@@ -662,37 +663,32 @@ void handle_logs() {
 void handle_download_logs() {
     reset_oled_timeout();
 
-    FlashGuard fg;
-    if (!fg.ok()) {
+    if (!flash_guard_take(FLASH_GUARD_TIMEOUT_MS)) {
         webServer.send(503, "text/plain", "Flash busy - RF transmission in progress");
         return;
     }
+    bool log_exists = log_file_exists();
+    flash_guard_give();
 
-    if (!SPIFFS.exists("/serial.log")) {
+    if (!log_exists) {
         webServer.send(404, "text/plain", "Log file not found");
         return;
     }
 
-    File file = SPIFFS.open("/serial.log", "r");
-    if (!file) {
-        webServer.send(500, "text/plain", "Failed to open log file");
-        return;
+    if (!webServer.hasArg("view")) {
+        webServer.sendHeader("Content-Disposition", "attachment; filename=\"serial.log\"");
     }
-
-    webServer.sendHeader("Content-Type", "text/plain");
-    webServer.sendHeader("Content-Disposition", "attachment; filename=\"serial.log\"");
-    webServer.sendHeader("Content-Length", String(file.size()));
-
-    webServer.setContentLength(file.size());
-    webServer.send(200, "text/plain", "");
-
-    uint8_t buffer[512];
-    while (file.available()) {
-        size_t len = file.readBytes((char*)buffer, 512);
-        webServer.client().write(buffer, len);
+    webServer.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    webServer.send(200, "text/plain; charset=utf-8", "");
+    bool complete = stream_log(0, [](const char* data, size_t length) {
+        unsigned long start = millis();
+        webServer.sendContent(data, length);
+        return webServer.client().connected() && millis() - start < DOWNLOAD_STALL_MS;
+    });
+    if (!complete) {
+        webServer.client().stop();
     }
-
-    file.close();
+    webServer.sendContent("");
 }
 
 // =============================================================================

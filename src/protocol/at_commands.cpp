@@ -603,7 +603,7 @@ bool at_parse_command(char* cmd_buffer) {
             at_send_ok();
             return true;
         }
-        bool log_exists = SPIFFS.exists("/serial.log");
+        bool log_exists = log_file_exists();
         flash_guard_give();
 
         if (!log_exists) {
@@ -616,10 +616,12 @@ bool at_parse_command(char* cmd_buffer) {
         if (query_pos != NULL) {
             numLines = atoi(query_pos + 1);
             if (numLines <= 0) numLines = 25;
+            if (strcasecmp(query_pos + 1, "ALL") == 0) numLines = 0;
         }
 
-        String logs = read_log_tail(numLines);
-        Serial.print(logs);
+        stream_log(numLines, [](const char* data, size_t length) {
+            return Serial.write((const uint8_t*)data, length) == length;
+        });
         at_send_ok();
         return true;
     }
@@ -631,14 +633,14 @@ bool at_parse_command(char* cmd_buffer) {
             return true;
         }
 
-        if (!SPIFFS.exists("/serial.log")) {
+        if (!log_file_exists()) {
             flash_guard_give();
             Serial.println("ERROR: No log file found");
             at_send_ok();
             return true;
         }
 
-        bool removed = SPIFFS.remove("/serial.log");
+        bool removed = delete_log_files();
         flash_guard_give();
 
         if (removed) {
