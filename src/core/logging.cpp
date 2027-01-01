@@ -6,6 +6,7 @@
 #include <stdarg.h>
 
 #include "../core/config.h"
+#include "../core/hardware.h"
 #include "../core/storage.h"
 #include "../core/tx_lock.h"
 #include "../network/wifi.h"
@@ -15,6 +16,7 @@ static char     log_buffer[LOG_BUFFER_SIZE];
 static size_t   log_buffer_len    = 0;
 static uint32_t log_last_flush_ms = 0;
 static uint32_t log_lines_dropped = 0;
+static volatile bool log_streaming = false;
 
 // =============================================================================
 // SYSLOG
@@ -163,6 +165,13 @@ void logMessagef(const char* format, ...) {
 // =============================================================================
 // SPIFFS LOG FILE
 // =============================================================================
+static void rotate_log_file() {
+    unsigned long start = millis();
+    SPIFFS.remove(LOG_OLD_FILE);
+    SPIFFS.rename(LOG_FILE, LOG_OLD_FILE);
+    Serial.printf("LOG: File rotated in %lu ms\n", millis() - start);
+}
+
 void flush_log_buffer_to_spiffs() {
     if (log_buffer_len == 0) return;
 
@@ -174,18 +183,13 @@ void flush_log_buffer_to_spiffs() {
     }
 
     if (log_buffer_len > 0) {
-        File file = SPIFFS.open("/serial.log", "a");
+        File file = SPIFFS.open(LOG_FILE, "a");
         if (file) {
             file.write((const uint8_t*)log_buffer, log_buffer_len);
+            size_t file_size = file.size();
             file.close();
-
-            File rf = SPIFFS.open("/serial.log", "r");
-            if (rf) {
-                size_t fileSize = rf.size();
-                rf.close();
-                if (fileSize > MAX_LOG_FILE_SIZE) {
-                    trim_log_file();
-                }
+            if (!log_streaming && file_size >= min((size_t)MAX_LOG_FILE_SIZE, SPIFFS.totalBytes() / 4)) {
+                rotate_log_file();
             }
         }
 
@@ -212,48 +216,6 @@ void flush_log_buffer_if_due() {
     }
 }
 
-void trim_log_file() {
-    if (!flash_guard_take(FLASH_GUARD_TIMEOUT_MS)) return;
-
-    File file = SPIFFS.open("/serial.log", "r");
-    if (!file) {
-        flash_guard_give();
-        return;
-    }
-
-    size_t fileSize = file.size();
-    if (fileSize <= MAX_LOG_FILE_SIZE) {
-        file.close();
-        flash_guard_give();
-        return;
-    }
-
-    size_t keepPosition = fileSize - LOG_TRUNCATE_SIZE;
-    file.seek(keepPosition);
-
-    while (file.available() && file.read() != '\n');
-
-    File tmpFile = SPIFFS.open("/serial.tmp", "w");
-    uint8_t buffer[512];
-
-    while (file.available()) {
-        size_t len = file.readBytes((char*)buffer, 512);
-        tmpFile.write(buffer, len);
-        yield();
-    }
-
-    file.close();
-    tmpFile.close();
-
-    SPIFFS.remove("/serial.log");
-    SPIFFS.rename("/serial.tmp", "/serial.log");
-
-    Serial.printf("LOG: File rotated - kept last %d KB from %d KB total\n",
-                  LOG_TRUNCATE_SIZE / 1024, fileSize / 1024);
-
-    flash_guard_give();
-}
-
 void append_to_log_file(const char* message) {
     bool flush_due = false;
 
@@ -267,48 +229,90 @@ void append_to_log_file(const char* message) {
     }
 }
 
-String read_log_tail(int max_lines) {
-    if (!flash_guard_take(FLASH_GUARD_TIMEOUT_MS)) return "";
+bool log_file_exists() {
+    return SPIFFS.exists(LOG_FILE) || SPIFFS.exists(LOG_OLD_FILE);
+}
 
-    File file = SPIFFS.open("/serial.log", "r");
-    if (!file) {
-        flash_guard_give();
-        return "";
-    }
+bool delete_log_files() {
+    SPIFFS.remove(LOG_FILE);
+    SPIFFS.remove(LOG_OLD_FILE);
+    return !log_file_exists();
+}
 
-    size_t fileSize = file.size();
-    if (fileSize == 0) {
-        file.close();
-        flash_guard_give();
-        return "";
-    }
+static size_t find_log_tail(const char* path, int* lines_left) {
+    if (!flash_guard_take(FLASH_GUARD_TIMEOUT_MS)) return 0;
 
-    size_t readSize = min((size_t)(max_lines * 100), fileSize);
-    size_t startPos = fileSize - readSize;
+    File file = SPIFFS.open(path, "r");
+    size_t position = file ? file.size() : 0;
+    uint8_t block[256];
 
-    file.seek(startPos);
-    if (startPos > 0) {
-        while (file.available() && file.read() != '\n');
-    }
-
-    String content = "";
-    while (file.available()) {
-        content += file.readStringUntil('\n') + "\n";
-    }
-    file.close();
-
-    flash_guard_give();
-
-    int lineCount = 0;
-
-    for (int i = content.length() - 1; i >= 0; i--) {
-        if (content[i] == '\n') {
-            lineCount++;
-            if (lineCount == max_lines) {
-                return content.substring(i + 1);
+    while (position > 0 && *lines_left >= 0) {
+        size_t length = min(position, sizeof(block));
+        file.seek(position - length);
+        file.read(block, length);
+        while (length > 0) {
+            if (block[length - 1] == '\n' && --*lines_left < 0) {
+                break;
             }
+            length--;
+            position--;
         }
     }
 
+    if (file) file.close();
+    flash_guard_give();
+    return position;
+}
+
+static bool stream_log_file(const char* path, size_t position, const std::function<bool(const char*, size_t)>& write) {
+    File file;
+    size_t remaining = 0;
+    char block[1024];
+
+    while (true) {
+        if (!flash_guard_take(FLASH_GUARD_TIMEOUT_MS)) return false;
+        if (!file) {
+            file = SPIFFS.open(path, "r");
+            if (file) {
+                remaining = file.size() - position;
+                file.seek(position);
+            }
+        }
+        size_t length = file ? file.readBytes(block, min(remaining, sizeof(block))) : 0;
+        remaining -= length;
+        if (length == 0 && file) file.close();
+        flash_guard_give();
+
+        if (length == 0) return true;
+        if (!write(block, length)) return false;
+        feed_watchdog();
+        delay(1);
+    }
+}
+
+bool stream_log(int max_lines, const std::function<bool(const char*, size_t)>& write) {
+    log_streaming = true;
+    size_t position = 0;
+    size_t old_position = 0;
+    bool include_old = true;
+
+    if (max_lines > 0) {
+        int lines_left = max_lines;
+        position = find_log_tail(LOG_FILE, &lines_left);
+        include_old = position == 0 && lines_left > 0;
+        if (include_old) {
+            old_position = find_log_tail(LOG_OLD_FILE, &lines_left);
+        }
+    }
+
+    bool complete = (!include_old || stream_log_file(LOG_OLD_FILE, old_position, write)) &&
+                    stream_log_file(LOG_FILE, position, write);
+    log_streaming = false;
+    return complete;
+}
+
+String read_log_tail(int max_lines) {
+    String content;
+    stream_log(max_lines, [&content](const char* data, size_t length) { return content.concat(data, length); });
     return content;
 }

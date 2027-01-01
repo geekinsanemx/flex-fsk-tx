@@ -156,8 +156,10 @@ static const uint8_t EMR_PATTERN[EMR_PATTERN_SIZE] = {0xA5, 0x5A, 0xA5, 0x5A};
 // =============================================================================
 // LOGGING / SPIFFS STORAGE
 // =============================================================================
-#define MAX_LOG_FILE_SIZE 65536
-#define LOG_TRUNCATE_SIZE 32768
+#define LOG_FILE "/serial.log"
+#define LOG_OLD_FILE "/serial.old.log"
+#define MAX_LOG_FILE_SIZE 262144
+#define DOWNLOAD_STALL_MS 5000UL
 #define LOG_BUFFER_SIZE 2048
 #define LOG_FLUSH_INTERVAL_MS 1000
 #define LOG_FLUSH_THRESHOLD (LOG_BUFFER_SIZE * 3 / 4)

@@ -163,7 +163,8 @@ OK
 | `AT+LOGS` | Query | None | Last 25 log lines + `OK` | Query last 25 lines of persistent log (bare form, no `?`) |
 | `AT+LOGS?` | Query | None | Last 25 log lines + `OK` | Query last 25 lines of persistent log |
 | `AT+LOGS?N` | Query | `N`: number of lines | Last N log lines + `OK` | Query last N lines of persistent log |
-| `AT+RMLOG` | Execute | None | `LOG: File deleted` + `OK` | Delete persistent log file |
+| `AT+LOGS?ALL` | Query | None | Complete log + `OK` | Print both log files, oldest first. It takes about 45 s for 512 KB, and other tasks wait |
+| `AT+RMLOG` | Execute | None | `LOG: File deleted` + `OK` | Delete both persistent log files |
 
 **Any multi-line response (`AT+FLEX?`, `AT+DEVICE?`) must be read as all `+`-prefixed lines up to
 the terminating `OK`/`ERROR`** — clients that only keep the last line will silently drop data.
@@ -331,8 +332,9 @@ AT+LOGS?
 ```
 
 **Log File Details**:
-- **File**: `/serial.log` on SPIFFS
-- **Max Size**: 64KB (auto-truncates to last 32KB)
+- **Files**: `/serial.log` and `/serial.old.log` on SPIFFS
+- **Max Size**: two files of up to 256 KB each, or a quarter of SPIFFS if it is smaller. When `/serial.log` is full it becomes
+  `/serial.old.log` and replaces the previous one
 - **Timestamp Format (pre-NTP/RTC)**: `0000-00-00 HH:MM:SS` (uptime-based)
 - **Timestamp Format (post-NTP/RTC)**: `YYYY-MM-DD HH:MM:SS`
 - **Order**: Chronological (oldest → newest)
