@@ -890,14 +890,14 @@ void handle_upload_restore() {
 
     logMessage("RESTORE: Backup file upload completed, validating...");
 
-    String error_msg = "";
-    bool success = import_user_backup(restore_content, error_msg);
+    String message = "";
+    bool success = import_user_backup(restore_content, message);
     restore_content = "";
 
     if (!success) {
-        logMessage("RESTORE: Backup validation failed - " + error_msg);
+        logMessage("RESTORE: Backup validation failed - " + message);
         webServer.send(400, "application/json",
-            "{\"success\":false,\"message\":\"" + error_msg + "\"}");
+            "{\"success\":false,\"message\":\"" + message + "\"}");
         return;
     }
 
@@ -909,7 +909,8 @@ void handle_upload_restore() {
 
     logMessage("RESTORE: Settings restored successfully from backup");
     webServer.send(200, "application/json",
-        "{\"success\":true,\"message\":\"Settings restored successfully. Device will restart in 5 seconds.\",\"restart\":true}");
+        "{\"success\":true,\"message\":\"Settings restored successfully. " + message +
+        (message.length() > 0 ? ". " : "") + "Device will restart in 5 seconds.\",\"restart\":true}");
 
     for (int i = 0; i < 10; i++) {
         webServer.handleClient();

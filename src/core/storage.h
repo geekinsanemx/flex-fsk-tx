@@ -70,14 +70,13 @@ String loadCertificateFromSPIFFS(const char* filename);
 bool saveCertificateToSPIFFS(const char* filename, const String& cert);
 bool certificateExistsInSPIFFS(const char* filename);
 String getCertificateStatusFromSPIFFS(const char* filename);
-void deleteAllCertificatesFromSPIFFS();
 String getCertificateFilename(const String& certType);
 
 // =============================================================================
 // NVS CORE CONFIG
 // =============================================================================
 void load_default_core_config();
-bool save_core_config();
+bool save_calibration(float ppm);
 bool load_core_config();
 
 // =============================================================================
@@ -91,7 +90,7 @@ void load_default_settings();
 // BACKUP / RESTORE
 // =============================================================================
 String export_user_backup();
-bool import_user_backup(const String& json_string, String& error_msg);
+bool import_user_backup(const String& json_string, String& message);
 
 // =============================================================================
 // FACTORY RESET

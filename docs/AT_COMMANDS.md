@@ -402,8 +402,8 @@ AT+FREQPPM?
 **Notes**:
 - Correction range: -50 to 50 PPM, up to 2 decimals
 - Applied to all frequency settings (AT commands, web interface, API)
-- `AT+FREQPPM=` auto-saves via `save_runtime_settings()` — no separate save step needed, and the
-  correction persists across power cycles
+- `AT+FREQPPM=` saves the correction to NVS, so it persists across power cycles. It returns `ERROR` and keeps the
+  current correction if it cannot be saved
 
 ### Automated Scripting
 

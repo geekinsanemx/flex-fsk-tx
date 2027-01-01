@@ -1115,7 +1115,7 @@ void handle_flex_config() {
     chunk += "<div class='form-section'>"
             "<h3>📻 Default FLEX Settings</h3>"
 
-            "<form action='/save_flex' method='post' onsubmit='return submitFormAjax(this, \"FLEX settings saved successfully!\", \"FLEX settings saved, restarting in 5 seconds...\")'>"
+            "<form action='/save_flex' method='post' onsubmit='return submitFlexForm(this)'>"
 
             "<div style='display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; margin: 20px 0;'>"
 
@@ -1203,6 +1203,15 @@ void handle_flex_config() {
 
     chunk += "<script>"
             "var RESERVED_PINS = " + getReservedPinsJson() + ";"
+            "function submitFlexForm(form) {"
+            "  var ppm = form.frequency_correction_ppm;"
+            "  var same = Number(ppm.value) === Number(ppm.defaultValue);"
+            "  if (!same && !confirm('Change the PPM calibration of this device from ' + ppm.defaultValue + ' to ' + ppm.value + '?')) return false;"
+            "  ppm.disabled = same;"
+            "  submitFormAjax(form, 'FLEX settings saved successfully!', 'FLEX settings saved, restarting in 5 seconds...');"
+            "  ppm.disabled = false;"
+            "  return false;"
+            "}"
             "function validateFlexPower() {"
             "  var p = document.getElementById('tx_power');"
             "  if (!p) return;"
@@ -1357,6 +1366,11 @@ void handle_save_flex() {
         return;
     }
 
+    if (fabsf(ppm - settings.frequency_correction_ppm) >= 0.005f && !save_calibration(ppm)) {
+        webServer.send(500, "application/json", "{\"success\":false,\"error\":\"Failed to save the PPM calibration\"}");
+        return;
+    }
+
     bool need_restart = false;
     CoreConfig old_core_config = core_config;
     DeviceSettings old_settings = settings;
@@ -1364,7 +1378,6 @@ void handle_save_flex() {
     settings.default_capcode = capcode;
     settings.default_frequency = frequency;
     settings.default_txpower = power;
-    settings.frequency_correction_ppm = ppm;
 
     if (webServer.hasArg("enable_rf_amplifier")) {
         settings.enable_rf_amplifier = (webServer.arg("enable_rf_amplifier") == "1");

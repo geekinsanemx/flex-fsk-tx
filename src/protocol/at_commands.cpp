@@ -195,13 +195,10 @@ bool at_parse_command(char* cmd_buffer) {
             at_send_response_float("FREQPPM", settings.frequency_correction_ppm, 2);
         } else if (equals_pos != NULL) {
             float ppm;
-            if (!page_parse_ppm(equals_pos + 1, &ppm)) {
+            if (!page_parse_ppm(equals_pos + 1, &ppm) || !save_calibration(ppm)) {
                 at_send_error();
                 return true;
             }
-
-            settings.frequency_correction_ppm = ppm;
-            save_runtime_settings();
 
             if (current_tx_frequency > 0) {
                 float corrected_freq = apply_frequency_correction(current_tx_frequency);
